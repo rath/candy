@@ -126,6 +126,15 @@ pub(crate) fn probe(path: &Path, cancel: &AtomicBool) -> Result<Metadata> {
 pub(crate) fn video_size(video: &Video, size: (u32, u32)) -> (u32, u32) {
     let width = size.0.clamp(1, 854).min(video.width);
     let height = size.1.clamp(1, 480).min(video.height);
+    display_size(video, (width, height))
+}
+
+/// Fits the visible image independently of the decoder's resolution limit.
+/// Kitty scales the bounded RGB frame into this area on the terminal.
+pub(crate) fn display_size(video: &Video, (width, height): (u32, u32)) -> (u32, u32) {
+    if width == 0 || height == 0 {
+        return (0, 0);
+    }
     if f64::from(width) / f64::from(height) > video.aspect {
         (
             (f64::from(height) * video.aspect).round().max(1.0) as u32,
@@ -224,6 +233,33 @@ pub(crate) fn timestamp(seconds: f64) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn video_display_fits_large_and_small_viewports_with_bounded_decoding() {
+        let landscape = Video {
+            index: 0,
+            width: 1600,
+            height: 1200,
+            aspect: 4.0 / 3.0,
+        };
+        assert_eq!(video_size(&landscape, (1600, 1200)), (640, 480));
+        assert_eq!(display_size(&landscape, (1600, 1200)), (1600, 1200));
+        assert_eq!(display_size(&landscape, (3200, 2400)), (3200, 2400));
+        assert_eq!(video_size(&landscape, (3200, 2400)), (640, 480));
+        assert_eq!(display_size(&landscape, (1600, 900)), (1200, 900));
+        assert_eq!(display_size(&landscape, (320, 400)), (320, 240));
+        assert_eq!(video_size(&landscape, (320, 400)), (320, 240));
+        let portrait = Video {
+            width: 1200,
+            height: 1600,
+            aspect: 3.0 / 4.0,
+            ..landscape
+        };
+        assert_eq!(display_size(&portrait, (1600, 900)), (675, 900));
+        for size in [(0, 900), (1600, 0), (0, 0)] {
+            assert_eq!(display_size(&portrait, size), (0, 0));
+        }
+    }
 
     #[test]
     fn probe_skips_cover_art_and_handles_rotation_and_pixel_aspect() {

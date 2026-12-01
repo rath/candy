@@ -297,13 +297,17 @@ fn ffmpeg_video_plays_seeks_and_returns_from_local_tmux_with_cleanup() {
             command.env_remove(name);
         }
         let mut files = HashSet::new();
+        let mut saw_fitted_playback = false;
         let mut step = usize::from(direct_file);
         // Direct files must produce a playing frame without any initial input.
         // Directories first show a silent poster, then play on Enter.
         let first_playing_frame = if direct_file { 1 } else { 2 };
         let output = common::run(command, None, None, |bytes, master| {
             let text = String::from_utf8_lossy(bytes);
-            for chunk in text.split(",t=t;").skip(1) {
+            for packet in text.split("\x1b\x1b_G").skip(1) {
+                let Some((control, chunk)) = packet.split_once(",t=t;") else {
+                    continue;
+                };
                 let Some((name, _)) = chunk.split_once('\x1b') else {
                     continue;
                 };
@@ -313,7 +317,18 @@ fn ffmpeg_video_plays_seeks_and_returns_from_local_tmux_with_cleanup() {
                 if files.insert(path.clone()) {
                     // Emulate a Kitty terminal reading and unlinking its handoff file.
                     let data = std::fs::read(&path).unwrap();
-                    assert!(!data.is_empty());
+                    assert_eq!(data.len(), 96 * 64 * 3);
+                    let field = |key: &str| {
+                        control
+                            .split(',')
+                            .filter_map(|s| s.split_once('='))
+                            .find(|(k, _)| *k == key)
+                            .map(|(_, v)| v.parse::<u32>().unwrap())
+                    };
+                    // A 96×64 frame fills the 640×416 playback box at 624×416.
+                    // Only its placement grows; the raw RGB payload stays small.
+                    assert_eq!((field("s"), field("v")), (Some(96), Some(64)));
+                    saw_fitted_playback |= (field("c"), field("r")) == (Some(78), Some(26));
                     std::fs::remove_file(path).unwrap();
                 }
             }
@@ -345,6 +360,10 @@ fn ffmpeg_video_plays_seeks_and_returns_from_local_tmux_with_cleanup() {
         );
         let text = String::from_utf8_lossy(&output.stdout);
         assert!(text.contains("f=24") && text.contains("\x1b[?1049l"));
+        assert!(
+            saw_fitted_playback,
+            "playback never filled the terminal area"
+        );
         assert!(files.iter().all(|path| !path.exists()));
     }
 }

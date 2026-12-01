@@ -213,8 +213,10 @@ immediately. Esc stops playback and returns to that file's directory list.
 | `?` | Show help while playback continues |
 | `q`, Ctrl-C | Stop and quit |
 
-Video is a quick preview, capped at 854 × 480 pixels and 12 fps. Sound drives
-the playback clock; slow terminal rendering drops frames without interrupting
+Video fills the available playback area while preserving its aspect ratio.
+Decoded frames stay capped at 854 × 480 pixels and 12 fps; the terminal scales
+them for display, so larger windows do not need larger frame transfers. Sound
+drives the playback clock; slow terminal rendering drops frames without interrupting
 audio. Resizing preserves position and pause state, restarting the decoders
 at that position. Both media files and images stay read-only.
 

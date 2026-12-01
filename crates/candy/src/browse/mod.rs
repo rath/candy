@@ -203,7 +203,8 @@ impl Session {
     }
 
     fn send(&mut self, image: &Rendered, cell: (u32, u32)) -> Result<Sent> {
-        let (columns, rows) = view::span(image.width, image.height, cell);
+        let (width, height) = image.display_size.unwrap_or((image.width, image.height));
+        let (columns, rows) = view::span(width, height, cell);
         let id = self
             .ids
             .next()

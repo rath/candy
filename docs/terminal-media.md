@@ -13,6 +13,10 @@ the Swift editor. Installing FFmpeg is separate from compiling Candy.
   from video selection; audio-only files can still contain album art.
 - FFmpeg applies rotation, normalizes video to 12 fps, and emits fitted RGB24
   frames, no larger than 854 × 480. Sample aspect ratio affects preview sizing.
+- During playback, Kitty scales these frames to the available terminal area
+  while preserving the display aspect ratio. Payload dimensions (`s`/`v`) and
+  placement cells (`c`/`r`) are independent; the decoder cap does not limit the
+  visible size. The title, filename, playback status and controls keep their rows.
 - A second FFmpeg process emits PCM float samples at the output device's sample
   rate and channel count. CPAL supplies CoreAudio output, not codecs.
 - The audio callback consumes a bounded half-second queue and advances the

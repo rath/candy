@@ -97,6 +97,10 @@ impl Session {
             let image = Rendered {
                 data: frame.rgb,
                 format: Format::Rgb,
+                display_size: metadata
+                    .video
+                    .as_ref()
+                    .map(|video| media::display_size(video, settings.size)),
                 width: frame.width,
                 height: frame.height,
                 info: Info::Media(metadata),
@@ -201,6 +205,69 @@ mod tests {
     use super::*;
     use crate::browse::app::{Action, sample_app};
     use ratatui::{Terminal, backend::TestBackend, widgets::ListState};
+
+    #[test]
+    fn large_playback_fills_its_pane_without_covering_titles_or_controls() {
+        let mut app = sample_app(&["movie.mp4"]);
+        app.update(Action::Resize(Screen {
+            columns: 160,
+            rows: 64,
+            cell: (10, 20),
+        }));
+        app.update(Action::Activate);
+        let video = media::Video {
+            index: 0,
+            width: 1600,
+            height: 1200,
+            aspect: 4.0 / 3.0,
+        };
+        let display = media::display_size(&video, pixel_box(app.screen));
+        assert_eq!(display, (1600, 1200));
+        assert_eq!(media::video_size(&video, pixel_box(app.screen)), (640, 480));
+        let (columns, rows) = view::span(display.0, display.1, app.screen.cell);
+        assert_eq!((columns, rows), (160, 60));
+        app.playback.as_mut().unwrap().metadata = Some(Metadata {
+            duration: Some(60.0),
+            video: Some(video),
+            audio: None,
+        });
+        let shown = view::Shown {
+            generation: app.generation,
+            id: 0x0100_0010,
+            columns,
+            rows,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(160, 64)).unwrap();
+        terminal
+            .draw(|f| {
+                view::draw(
+                    f,
+                    &app,
+                    &mut ListState::default(),
+                    Some(shown),
+                    &super::super::grid::Thumbs::default(),
+                )
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        for y in 0..64 {
+            for x in 0..160 {
+                assert_eq!(
+                    buffer[(x, y)].symbol().starts_with('\u{10eeee}'),
+                    (2..62).contains(&y),
+                    "cell ({x}, {y})"
+                );
+            }
+        }
+        let line = |y| {
+            (0..160)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        };
+        assert!(line(1).contains("movie.mp4"));
+        assert!(line(62).contains("Playing"));
+        assert!(line(63).contains("Esc back"));
+    }
 
     #[test]
     fn media_starts_only_in_the_viewer_and_keeps_controls_across_resize() {

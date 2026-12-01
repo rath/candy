@@ -200,6 +200,8 @@ fn guarded(
 pub(super) struct Rendered {
     pub data: Vec<u8>,
     pub format: Format,
+    /// Optional terminal placement in pixels, separate from encoded dimensions.
+    pub display_size: Option<(u32, u32)>,
     pub width: u32,
     pub height: u32,
     pub info: Info,
@@ -233,6 +235,7 @@ fn load(
                 Some(frame) => Loaded::Picture(Rendered {
                     data: frame.rgb,
                     format: Format::Rgb,
+                    display_size: None,
                     width: frame.width,
                     height: frame.height,
                     info,
@@ -274,6 +277,7 @@ fn render(pixels: image::RgbaImage, info: Info) -> Result<Rendered> {
     Ok(Rendered {
         data: crate::terminal::encode_png(pixels)?,
         format: Format::Png,
+        display_size: None,
         width,
         height,
         info,
