@@ -59,6 +59,23 @@ impl Process {
         Ok(process)
     }
 
+    pub fn wait_readable(&self, timeout: Duration) -> Result<()> {
+        let mut descriptor = libc::pollfd {
+            fd: self.stdout.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let milliseconds = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
+        // SAFETY: poll borrows one initialized descriptor owned by this child.
+        if unsafe { libc::poll(&mut descriptor, 1, milliseconds) } < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error).context("Cannot wait for FFmpeg output");
+            }
+        }
+        Ok(())
+    }
+
     pub fn read(&mut self, output: &mut [u8]) -> Result<ReadResult> {
         let mut errors = [0; 2048];
         // Drain even after reaching the diagnostic limit, so stderr cannot deadlock decoding.

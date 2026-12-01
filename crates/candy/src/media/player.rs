@@ -257,7 +257,19 @@ fn work(
                 error: None,
             });
             drop(latest);
-            thread::sleep(Duration::from_millis(5));
+            let interval = Duration::from_millis(5);
+            if let Some(video) = video
+                .as_ref()
+                .filter(|v| !v.ended && v.filled < v.bytes.len())
+            {
+                // A frame spans many pipe writes. Wake on data instead of
+                // adding a full sleep to every partially received frame.
+                video.process.wait_readable(interval)?;
+            } else {
+                // Complete frames wait on the playback clock. Do not spin on
+                // a readable pipe while paused or ahead of the next deadline.
+                thread::sleep(interval);
+            }
         }
         // Dropping both decoders kills and reaps them before the next seek/resize starts.
     }

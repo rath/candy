@@ -145,6 +145,50 @@ fn ffmpeg_playback_keeps_original_resolution_and_pixels() {
 }
 
 #[test]
+#[ignore = "requires ffmpeg, ffprobe and real-time playback on an otherwise idle machine"]
+fn ffmpeg_full_resolution_playback_keeps_up_with_the_clock() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source.mp4");
+    ffmpeg(
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=1600x1200:rate=30:duration=4",
+            "-c:v",
+            "mpeg4",
+        ],
+        &source,
+    );
+    let player = Player::start(
+        source,
+        Settings {
+            paused: false,
+            ..settings()
+        },
+    )
+    .unwrap();
+    let started = Instant::now();
+    let mut frames = 0;
+    while started.elapsed() < Duration::from_secs(3) {
+        if let Some(update) = player.take(true) {
+            assert!(update.error.is_none(), "{:?}", update.error);
+            if let Some(frame) = update.frame {
+                assert_eq!((frame.width, frame.height), (1600, 1200));
+                frames += 1;
+            }
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+    // Allow a second for startup and scheduling. A fixed sleep after every
+    // partial pipe read used to limit these frames to about 3 fps.
+    assert!(
+        frames >= 24,
+        "only {frames} frames arrived in three seconds"
+    );
+}
+
+#[test]
 #[ignore = "requires ffmpeg and ffprobe on PATH"]
 fn ffmpeg_player_seeks_pauses_and_exits_without_waiting_for_eof() {
     let temp = tempfile::tempdir().unwrap();

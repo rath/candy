@@ -29,6 +29,10 @@ the Swift editor. Installing FFmpeg is separate from compiling Candy.
 - Video keeps only the latest due frame. A slow terminal cannot create an
   unbounded frame queue. The main thread alone transmits graphics, using the
   existing quiet Kitty commands, synchronized drawing and tmux passthrough.
+- While a video frame is incomplete, the worker waits for pipe readiness with
+  a 5 ms timeout so incoming bytes wake it immediately. Fixed sleeps between
+  partial reads throttle large frames. Once a frame is complete, the worker
+  sleeps until its next clock check; a paused decoder cannot cause a busy loop.
 - Local tmux uses private temporary files containing raw RGB data. Only one
   playback frame can await terminal consumption. SSH keeps inline transmission.
 - Seeking and resizing restart owned decoders at the requested position.
@@ -60,7 +64,9 @@ cargo test --locked -p candy --features media audio_device_ -- --ignored
 The automated terminal test drives a controlling PTY, emulates the Kitty file
 handoff, and checks original-resolution payloads, fitted placement, paused
 seeking, returning to the list and cleanup. Decoder tests compare playback
-pixels with an independent decode and check rotated dimensions.
+pixels with an independent decode and check rotated dimensions. A timed
+1600 × 1200 playback check catches stalls between partial pipe reads; run the
+external-tool tests with enough CPU capacity available for real-time playback.
 It does not establish visual correctness in a real Ghostty/kitty window. For a
 manual check, run an isolated tmux server with the user's configuration, attach
 it in Ghostty or kitty, then play a local clip with sound. Check pause, seek,
