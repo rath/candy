@@ -110,12 +110,11 @@ pub(super) struct Thumbs {
     scans: u64,
     size: (u32, u32),
     pub map: HashMap<PathBuf, Thumb>,
-    requested: Vec<PathBuf>,
 }
 
 impl Thumbs {
-    pub fn size(&self) -> (u32, u32) {
-        self.size
+    pub fn is_current(&self, request: &Thumbnail) -> bool {
+        request.scans == self.scans && request.size == self.size
     }
 
     /// Forgets thumbnails of another listing or tile size, and those more
@@ -124,7 +123,6 @@ impl Thumbs {
         let size = app.grid().image_size(app.screen.cell);
         if self.directory != app.listing.directory || self.scans != app.scans || self.size != size {
             self.map.clear();
-            self.requested.clear();
             self.directory.clone_from(&app.listing.directory);
             self.scans = app.scans;
             self.size = size;
@@ -154,6 +152,7 @@ impl Thumbs {
             .filter(|entry| entry.kind != Kind::Parent && !self.map.contains_key(&entry.path))
             .filter(|entry| seen.insert(&entry.path))
             .map(|entry| Thumbnail {
+                scans: self.scans,
                 path: entry.path.clone(),
                 folder: entry.kind == Kind::Folder,
                 size: self.size,
@@ -161,24 +160,13 @@ impl Thumbs {
             .collect()
     }
 
-    /// Whether this request list differs from the one the loader holds.
-    pub fn changed(&mut self, list: &[Thumbnail]) -> bool {
-        if self.requested.len() == list.len()
-            && self.requested.iter().zip(list).all(|(a, b)| *a == b.path)
-        {
-            return false;
-        }
-        self.requested = list.iter().map(|t| t.path.clone()).collect();
-        true
-    }
-
     /// Whether a decoded thumbnail still belongs on screen or near it.
-    pub fn wants(&self, app: &App, path: &Path, size: (u32, u32)) -> bool {
-        size == self.size
-            && !self.map.contains_key(path)
+    pub fn wants(&self, app: &App, request: &Thumbnail) -> bool {
+        self.is_current(request)
+            && !self.map.contains_key(&request.path)
             && app.listing.entries[app.kept_tiles()]
                 .iter()
-                .any(|entry| entry.path == path)
+                .any(|entry| entry.path == request.path)
     }
 
     pub fn ids(&self) -> impl Iterator<Item = u32> + '_ {

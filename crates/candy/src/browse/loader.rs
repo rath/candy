@@ -12,20 +12,22 @@ use std::{
     thread,
 };
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Thumbnail {
+    pub scans: u64,
     pub path: PathBuf,
     pub folder: bool,
     pub size: (u32, u32),
 }
 
 /// The latest preview request, then thumbnails in the order the grid wants
-/// them. Each new thumbnail list replaces the queue; paths a worker is
-/// already decoding are not queued twice.
+/// them. Each new thumbnail list replaces the queue; requests being decoded
+/// or awaiting acknowledgement by the event loop are not queued twice.
 #[derive(Default)]
 struct Mailbox {
     preview: Option<Request>,
     thumbnails: VecDeque<Thumbnail>,
-    busy: Vec<PathBuf>,
+    busy: Vec<Thumbnail>,
     closed: bool,
 }
 
@@ -37,6 +39,17 @@ pub(super) struct Loader {
 enum Job {
     Preview(Request),
     Thumbnail(Thumbnail),
+}
+
+impl Mailbox {
+    fn next(&mut self) -> Option<Job> {
+        if let Some(request) = self.preview.take() {
+            return Some(Job::Preview(request));
+        }
+        let thumbnail = self.thumbnails.pop_front()?;
+        self.busy.push(thumbnail.clone());
+        Some(Job::Thumbnail(thumbnail))
+    }
 }
 
 impl Loader {
@@ -67,9 +80,20 @@ impl Loader {
         } = &mut *mailbox;
         *thumbnails = list
             .into_iter()
-            .filter(|thumbnail| !busy.contains(&thumbnail.path))
+            .filter(|thumbnail| !busy.contains(thumbnail))
             .collect();
         ready.notify_all();
+    }
+
+    /// Release a request only after the event loop accepted or discarded its
+    /// result. The next sync can then retry anything that is still missing.
+    pub fn acknowledge(&self, request: &Thumbnail) {
+        self.mailbox
+            .0
+            .lock()
+            .unwrap()
+            .busy
+            .retain(|busy| busy != request);
     }
 }
 
@@ -93,13 +117,7 @@ fn work(mailbox: &(Mutex<Mailbox>, Condvar), tx: &Sender<Message>) {
             if state.closed {
                 return;
             }
-            if let Some(request) = state.preview.take() {
-                Job::Preview(request)
-            } else {
-                let thumbnail = state.thumbnails.pop_front().unwrap();
-                state.busy.push(thumbnail.path.clone());
-                Job::Thumbnail(thumbnail)
-            }
+            state.next().unwrap()
         };
         let sent = match job {
             Job::Preview(request) => tx.send(Message::Preview {
@@ -118,16 +136,10 @@ fn work(mailbox: &(Mutex<Mailbox>, Condvar), tx: &Sender<Message>) {
                     thumbnail.size.0,
                     thumbnail.size.1,
                 );
-                let path = thumbnail.path.clone();
-                // Clear the mark after the result is queued, so a new list
-                // cannot ask for this path again before the result arrives.
-                let sent = tx.send(Message::Thumbnail {
-                    path: thumbnail.path,
-                    size: thumbnail.size,
+                tx.send(Message::Thumbnail {
+                    request: thumbnail,
                     result,
-                });
-                lock.lock().unwrap().busy.retain(|busy| *busy != path);
-                sent
+                })
             }
         };
         if sent.is_err() {
@@ -187,4 +199,105 @@ fn render(pixels: image::RgbaImage, info: Info) -> Result<Rendered> {
         height,
         info,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::browse::{
+        app::{Action, App, Screen, sample_app},
+        grid::Thumbs,
+    };
+
+    fn grid_app() -> App {
+        let mut app = sample_app(&["a.png"]);
+        app.update(Action::Resize(Screen {
+            columns: 100,
+            rows: 30,
+            cell: (8, 16),
+        }));
+        app.update(Action::ToggleGrid);
+        app
+    }
+
+    fn take(loader: &Loader) -> Thumbnail {
+        let Some(Job::Thumbnail(request)) = loader.mailbox.0.lock().unwrap().next() else {
+            panic!("missing thumbnail work");
+        };
+        request
+    }
+
+    #[test]
+    fn resizing_and_rescanning_schedule_new_work_while_old_results_are_pending() {
+        for rescan in [false, true] {
+            let mut app = grid_app();
+            let mut thumbs = Thumbs::default();
+            let loader = Loader::default();
+            thumbs.retain(&app);
+            loader.thumbnails(thumbs.missing(&app));
+            let old = take(&loader);
+            // A frame must not decode the same request again while its result
+            // is being produced or waiting in the event queue.
+            loader.thumbnails(thumbs.missing(&app));
+            assert!(loader.mailbox.0.lock().unwrap().next().is_none());
+            if rescan {
+                app.update(Action::Rescanned(sample_app(&["a.png"]).listing));
+            } else {
+                app.update(Action::Resize(Screen {
+                    rows: 32,
+                    ..app.screen
+                }));
+            }
+            thumbs.retain(&app);
+            loader.thumbnails(thumbs.missing(&app));
+            let current = take(&loader);
+            assert_ne!(current, old);
+            assert!(!thumbs.wants(&app, &old));
+            assert!(thumbs.wants(&app, &current));
+            loader.acknowledge(&old);
+            loader.thumbnails(thumbs.missing(&app));
+            assert!(loader.mailbox.0.lock().unwrap().next().is_none());
+            assert_eq!(loader.mailbox.0.lock().unwrap().busy, [current]);
+        }
+    }
+
+    #[test]
+    fn discarded_results_can_be_requested_again_after_leaving_the_grid() {
+        let mut app = grid_app();
+        let mut thumbs = Thumbs::default();
+        let loader = Loader::default();
+        thumbs.retain(&app);
+        loader.thumbnails(thumbs.missing(&app));
+        let old = take(&loader);
+        app.update(Action::Activate);
+        loader.thumbnails(thumbs.missing(&app));
+        assert!(loader.mailbox.0.lock().unwrap().next().is_none());
+        // The event loop discards this result while the viewer is open.
+        loader.acknowledge(&old);
+        app.update(Action::Escape);
+        thumbs.retain(&app);
+        loader.thumbnails(thumbs.missing(&app));
+        assert_eq!(take(&loader), old);
+    }
+
+    #[test]
+    fn a_preview_takes_priority_over_queued_thumbnails() {
+        let app = grid_app();
+        let mut thumbs = Thumbs::default();
+        thumbs.retain(&app);
+        let loader = Loader::default();
+        loader.thumbnails(thumbs.missing(&app));
+        loader.request(Request {
+            generation: 7,
+            path: "viewer.png".into(),
+            folder: false,
+            max_width: 800,
+            max_height: 600,
+        });
+        assert!(matches!(
+            loader.mailbox.0.lock().unwrap().next(),
+            Some(Job::Preview(Request { generation: 7, .. }))
+        ));
+        assert_eq!(take(&loader).path, app.entry().unwrap().path);
+    }
 }

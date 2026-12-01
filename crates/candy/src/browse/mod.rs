@@ -10,7 +10,7 @@ use anyhow::{Context, Result, ensure};
 use app::{Action, App, Effect, Request, Screen};
 use grid::{Thumb, Thumbs};
 use listing::Listing;
-use loader::{Loaded, Loader, Rendered};
+use loader::{Loaded, Loader, Rendered, Thumbnail};
 use ratatui::{
     DefaultTerminal,
     crossterm::{
@@ -40,8 +40,7 @@ enum Message {
         result: Result<Loaded, String>,
     },
     Thumbnail {
-        path: PathBuf,
-        size: (u32, u32),
+        request: Thumbnail,
         result: Result<Loaded, String>,
     },
 }
@@ -54,8 +53,7 @@ const HANDOFF_TIMEOUT_ERROR: &str = "Terminal did not read the preview file; che
 enum Target {
     Preview(view::Shown),
     Thumbnail {
-        path: PathBuf,
-        size: (u32, u32),
+        request: Thumbnail,
         columns: u16,
         rows: u16,
     },
@@ -148,10 +146,7 @@ impl Session {
     /// Drops thumbnails the grid no longer keeps and queues the missing ones.
     fn sync(&mut self, app: &App, loader: &Loader) {
         self.thumbs.retain(app);
-        let missing = self.thumbs.missing(app);
-        if self.thumbs.changed(&missing) {
-            loader.thumbnails(missing);
-        }
+        loader.thumbnails(self.thumbs.missing(app));
     }
 
     fn draw(&mut self, app: &App) -> Result<()> {
@@ -166,8 +161,9 @@ impl Session {
         let thumbs = &self.thumbs;
         self.pending.retain(|pending| match &pending.target {
             Target::Preview(placement) => placement.generation == app.generation,
-            Target::Thumbnail { path, size, .. } => {
-                *size == thumbs.size() && matches!(thumbs.map.get(path), Some(Thumb::Uploading))
+            Target::Thumbnail { request, .. } => {
+                thumbs.is_current(request)
+                    && matches!(thumbs.map.get(&request.path), Some(Thumb::Uploading))
             }
         });
         // A frame of placeholder cells is tens of kilobytes. Without
@@ -253,14 +249,8 @@ impl Session {
         Ok(())
     }
 
-    fn accept_thumbnail(
-        &mut self,
-        app: &App,
-        path: PathBuf,
-        size: (u32, u32),
-        result: Result<Loaded, String>,
-    ) {
-        if !app.in_grid() || !self.thumbs.wants(app, &path, size) {
+    fn accept_thumbnail(&mut self, app: &App, request: Thumbnail, result: Result<Loaded, String>) {
+        if !app.in_grid() || !self.thumbs.wants(app, &request) {
             return;
         }
         let thumb = match result {
@@ -280,8 +270,7 @@ impl Session {
                         id,
                         image,
                         target: Target::Thumbnail {
-                            path: path.clone(),
-                            size,
+                            request: request.clone(),
                             columns,
                             rows,
                         },
@@ -305,7 +294,7 @@ impl Session {
             Ok(Loaded::Empty(info)) => Thumb::Empty(info),
             Err(error) => Thumb::Failed(error),
         };
-        self.thumbs.map.insert(path, thumb);
+        self.thumbs.map.insert(request.path, thumb);
     }
 
     fn finish(&mut self, app: &mut App, pending: PendingFile, result: Result<()>) {
@@ -316,7 +305,7 @@ impl Session {
                 app.preview_error = result.err().map(|error| format!("{error:#}"));
             }
             Target::Thumbnail {
-                path,
+                request,
                 columns,
                 rows,
                 ..
@@ -330,7 +319,7 @@ impl Session {
                     },
                     Err(error) => Thumb::Failed(format!("{error:#}")),
                 };
-                self.thumbs.map.insert(path, thumb);
+                self.thumbs.map.insert(request.path, thumb);
             }
         }
     }
@@ -517,7 +506,7 @@ pub(crate) fn run(path: &Path, display: Display) -> Result<()> {
                     preview = Some((generation, result));
                 }
                 Message::Preview { .. } => {}
-                Message::Thumbnail { path, size, result } => thumbnails.push((path, size, result)),
+                Message::Thumbnail { request, result } => thumbnails.push((request, result)),
             }
         }
         if let Some((generation, result)) = preview
@@ -540,9 +529,10 @@ pub(crate) fn run(path: &Path, display: Display) -> Result<()> {
             }
         }
         // Thumbnails arrive after input, so they land in the grid it shows.
-        session.sync(&app, &loader);
-        for (path, size, result) in thumbnails {
-            session.accept_thumbnail(&app, path, size, result);
+        session.thumbs.retain(&app);
+        for (request, result) in thumbnails {
+            loader.acknowledge(&request);
+            session.accept_thumbnail(&app, request, result);
         }
     }
 }

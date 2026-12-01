@@ -131,8 +131,10 @@ live in the SwiftPM package under `macos`.
   session guard deletes live IDs and restores the screen.
 - Match decoded previews to the current selection and pixel box by generation.
   Drop stale results before transmission. Re-query cell metrics on resize.
-  Grid thumbnails are keyed by path and tile size; keep only those within a
-  page of the screen, and let the preview request jump the thumbnail queue.
+  Grid thumbnails are keyed by scan generation, path and tile size; keep only
+  those within a page of the screen, and let the preview request jump the
+  thumbnail queue. Keep requests in flight until the event loop acknowledges
+  their results, then reschedule any missing thumbnails.
 - Ghostty creates its first window only once the app is activated, so a
   background `open -g -n` launch has no window. A separate recording instance
   needs one brief activation; macOS 14+ will not let a background process hand
