@@ -135,6 +135,9 @@ live in the SwiftPM package under `macos`.
   those within a page of the screen, and let the preview request jump the
   thumbnail queue. Keep requests in flight until the event loop acknowledges
   their results, then reschedule any missing thumbnails.
+- Terminal width changes the browser layout, not its logical view. Below 60
+  columns the list fills the width; Enter opens the viewer and Esc returns.
+  Keep the directory title visible and reserve its row in preview sizing.
 - Ghostty creates its first window only once the app is activated, so a
   background `open -g -n` launch has no window. A separate recording instance
   needs one brief activation; macOS 14+ will not let a background process hand

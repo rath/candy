@@ -24,7 +24,9 @@ pub(super) struct Shown {
 pub(super) fn pixel_box(screen: Screen, list_width: u16) -> (u32, u32) {
     let limit = DIACRITICS.len() as u16;
     let cols = screen.columns.saturating_sub(list_width).min(limit);
-    let rows = screen.rows.saturating_sub(1).min(limit);
+    // The full-width viewer keeps a directory title above its image.
+    let title_rows = u16::from(list_width == 0);
+    let rows = screen.rows.saturating_sub(1 + title_rows).min(limit);
     (
         u32::from(cols) * screen.cell.0,
         u32::from(rows) * screen.cell.1,
@@ -109,7 +111,19 @@ fn draw_at(
         if width > 0 {
             draw_list(frame, list, app, list_state);
         }
-        let pane = Rect::new(list.right(), area.y, area.width - width, height);
+        let title_rows = u16::from(app.in_viewer()).min(height);
+        if title_rows > 0 {
+            frame.render_widget(
+                title(app, area.width),
+                Rect::new(area.x, area.y, area.width, 1),
+            );
+        }
+        let pane = Rect::new(
+            list.right(),
+            area.y + title_rows,
+            area.width - width,
+            height - title_rows,
+        );
         if let Some(error) = &app.preview_error {
             centered_text(frame, pane, &format!("{error} — press r to retry"));
         } else if let Some(message) = empty_message(app) {
@@ -166,7 +180,12 @@ fn title(app: &App, width: u16) -> Line<'static> {
 }
 
 fn draw_list(frame: &mut Frame, list: Rect, app: &App, list_state: &mut ListState) {
-    let block = Block::new().borders(Borders::RIGHT);
+    let borders = if list.width == app.screen.columns {
+        Borders::NONE
+    } else {
+        Borders::RIGHT
+    };
+    let block = Block::new().borders(borders);
     let inner = block.inner(list);
     frame.render_widget(block, list);
     frame.render_widget(
@@ -295,16 +314,18 @@ fn status(frame: &mut Frame, area: Rect, app: &App, thumbs: &Thumbs) {
         _ if error.is_some() => "r retry",
         (false, true) => "⏎ open",
         (false, false) => "⏎ open  ⌫ up",
-        (true, true) => "e edit",
         _ if app.viewer_from_grid() => "⏎ grid  e edit",
         _ if app.in_viewer() => "⏎ list  e edit",
+        (true, true) => "⏎ view",
         _ if app.in_grid() => "⏎ view  ⇥ list  e edit",
         _ => "⏎ view  ⇥ grid  e edit",
     };
     let name = entry.map_or("", |entry| &entry.name);
     let width = usize::from(area.width);
     let index_width = index.len();
-    let minimum_name = Line::raw(name).width().min(16);
+    let minimum_name = Line::raw(name)
+        .width()
+        .min(if app.screen.columns < 60 { 8 } else { 16 });
     let full_hint = format!("  {context}  ? help  q quit");
     let hint = if app.notice.is_none()
         && index_width
@@ -506,6 +527,7 @@ mod tests {
             rows: 8,
             ..Screen::default()
         }));
+        app.update(Action::Activate);
         app.update(Action::ToggleHelp);
         let shown = Shown {
             generation: app.generation,
@@ -553,6 +575,62 @@ mod tests {
             })
             .unwrap();
         assert!((0..7).any(|y| row(terminal.backend().buffer(), y).contains('\u{10eeee}')));
+    }
+
+    #[test]
+    fn compact_lists_show_filenames_and_viewers_reserve_the_directory_title() {
+        for columns in [40, 59, 60, 80] {
+            let mut app = sample_app(&["../", "folder/", "a.png"]);
+            app.update(Action::Resize(Screen {
+                columns,
+                rows: 12,
+                ..Screen::default()
+            }));
+            app.update(Action::Last);
+            let mut terminal = Terminal::new(TestBackend::new(columns, 12)).unwrap();
+            terminal
+                .draw(|frame| {
+                    draw(
+                        frame,
+                        &app,
+                        &mut ListState::default(),
+                        None,
+                        &Thumbs::default(),
+                    )
+                })
+                .unwrap();
+            assert!(row(terminal.backend().buffer(), 0).contains("/images"));
+            assert!(row(terminal.backend().buffer(), 2).contains("folder/"));
+            assert!(row(terminal.backend().buffer(), 3).contains("a.png"));
+            if columns < 60 {
+                assert!((0..11).all(|y| !row(terminal.backend().buffer(), y).contains('│')));
+                assert!(app.loading_deadline().is_none());
+                assert!(row(terminal.backend().buffer(), 11).contains("⏎ view"));
+            }
+            app.update(Action::Activate);
+            let (width, height) = pixel_box(app.screen, app.list_width());
+            let (image_columns, image_rows) = span(width, height, app.screen.cell);
+            let shown = Shown {
+                generation: app.generation,
+                id: 123,
+                columns: image_columns,
+                rows: image_rows,
+            };
+            terminal
+                .draw(|frame| {
+                    draw(
+                        frame,
+                        &app,
+                        &mut ListState::default(),
+                        Some(shown),
+                        &Thumbs::default(),
+                    )
+                })
+                .unwrap();
+            assert_eq!(row(terminal.backend().buffer(), 0).trim_end(), "/images");
+            assert!(row(terminal.backend().buffer(), 1).contains('\u{10eeee}'));
+            assert!(!row(terminal.backend().buffer(), 11).contains('\u{10eeee}'));
+        }
     }
 
     #[test]

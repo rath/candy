@@ -175,9 +175,11 @@ in the middle and reducing metadata when space is limited. Help preserves the
 selected image and view; `q` and Ctrl-C also quit directly from help.
 
 The large image skips folders, so arrow keys flip through images only.
-Leaving a folder selects it in its parent. Below 60 columns the list view
-shows only the large image; Enter still opens folders. The browser shows the
-first image or frame of each file. Use the editor for changes.
+Leaving a folder selects it in its parent. Below 60 columns the list fills
+the width and omits the side preview; Enter opens the selected image in the
+viewer, and Esc returns to the list. Resizing keeps the current view and
+selection. The viewer keeps the directory title visible. The browser shows
+the first image or frame of each file. Use the editor for changes.
 
 Both stdin and stdout must be interactive. Automatic detection requires
 Ghostty or kitty with Kitty graphics and Unicode placeholders, directly or as

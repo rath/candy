@@ -155,7 +155,7 @@ impl Session {
 
     fn draw(&mut self, app: &App) -> Result<()> {
         // No preview replaces the large image while the grid is up.
-        if app.entry().is_none() || app.in_grid() {
+        if app.entry().is_none() || app.in_grid() || app.list_width() == app.screen.columns {
             self.shown = None;
         }
         if self.list_directory != app.listing.directory {

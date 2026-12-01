@@ -121,6 +121,9 @@ impl App {
         if self.in_viewer() {
             return 0;
         }
+        if self.screen.columns < 60 {
+            return self.screen.columns;
+        }
         self.listing
             .longest_name
             .saturating_add(4)
@@ -128,10 +131,9 @@ impl App {
             .min((u32::from(self.screen.columns) * 2 / 5) as u16)
     }
 
-    /// Whether one image fills the screen: by choice, or because the list
-    /// leaves the preview too little room.
+    /// Only Enter changes the logical view; resizing changes its layout.
     pub fn in_viewer(&self) -> bool {
-        self.viewer || (self.layout == Layout::List && self.screen.columns < 60)
+        self.viewer
     }
 
     pub fn viewer_from_grid(&self) -> bool {
@@ -287,8 +289,6 @@ impl App {
                     Some(entry) if entry.kind != Kind::Image => {
                         vec![Effect::Enter(entry.path.clone())]
                     }
-                    // A narrow list already shows only the image.
-                    Some(_) if self.in_viewer() && !self.viewer => Vec::new(),
                     Some(_) => {
                         self.viewer = !self.viewer;
                         self.request()
@@ -316,8 +316,6 @@ impl App {
                     self.viewer = false;
                 } else if self.layout == Layout::Grid {
                     self.layout = Layout::List;
-                } else if self.in_viewer() {
-                    return Vec::new();
                 } else {
                     return vec![Effect::Quit];
                 }
@@ -508,7 +506,7 @@ mod tests {
     }
 
     #[test]
-    fn viewer_mode_and_escape_follow_the_available_columns() {
+    fn resizing_keeps_the_logical_view_and_escape_behavior() {
         let mut app = sample_app(&["a", "b"]);
         let wide = Screen {
             columns: 80,
@@ -532,10 +530,61 @@ mod tests {
             columns: 59,
             ..wide
         }));
-        assert!(app.in_viewer() && app.update(Action::Activate).is_empty());
-        assert!(app.update(Action::Escape).is_empty() && app.list_width() == 0);
+        assert!(!app.in_viewer() && app.list_width() == 59);
+        assert!(app.loading_deadline().is_none());
+        let effects = app.update(Action::Activate);
+        assert!(matches!(&effects[..], [Effect::Request(r)]
+            if r.max_width == 59 * 8 && r.max_height == 22 * 16));
+        app.update(Action::Resize(wide));
+        assert!(app.in_viewer() && app.list_width() == 0);
+        app.update(Action::Resize(Screen {
+            columns: 40,
+            ..wide
+        }));
+        assert!(app.in_viewer() && app.list_width() == 0);
+        assert!(app.update(Action::Escape).is_empty());
+        assert_eq!(app.list_width(), 40);
+        assert!(matches!(
+            app.update(Action::Escape).as_slice(),
+            [Effect::Quit]
+        ));
         app.update(Action::Resize(wide));
         assert_eq!(app.list_width(), list_width);
+    }
+
+    #[test]
+    fn narrow_navigation_keeps_folders_in_the_list_and_out_of_the_viewer() {
+        let mut app = sample_app(&["../", "folder/", "a.png", "b.png"]);
+        for columns in [40, 59, 60, 80] {
+            app.update(Action::Resize(Screen {
+                columns,
+                rows: 24,
+                ..Screen::default()
+            }));
+            app.update(Action::First);
+            assert_eq!(app.selected, 0);
+            assert!(matches!(
+                app.update(Action::Activate).as_slice(),
+                [Effect::Enter(_)]
+            ));
+            app.update(Action::Last);
+            app.update(Action::Activate);
+            app.update(Action::First);
+            assert_eq!(app.entry().unwrap().name, "a.png");
+            app.update(Action::Escape);
+            assert!(!app.in_viewer());
+            app.update(Action::ToggleGrid);
+            app.update(Action::Activate);
+            assert!(app.viewer_from_grid());
+            app.update(Action::Resize(Screen {
+                columns: 45,
+                ..app.screen
+            }));
+            app.update(Action::Escape);
+            assert!(app.in_grid());
+            app.update(Action::Escape);
+            assert!(!app.in_grid() && !app.in_viewer());
+        }
     }
 
     #[test]
