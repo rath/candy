@@ -57,6 +57,7 @@ pub(super) enum Action {
     Activate,
     Parent,
     ToggleGrid,
+    ToggleHelp,
     Escape,
     Edit,
     Quit,
@@ -83,6 +84,8 @@ pub(super) struct App {
     pub layout: Layout,
     /// The first tile row on screen.
     pub grid_top: usize,
+    /// Scroll position while the keyboard reference covers the frame.
+    pub help: Option<u16>,
     viewer: bool,
 }
 
@@ -99,6 +102,7 @@ impl App {
             notice: None,
             layout: Layout::List,
             grid_top: 0,
+            help: None,
             viewer: false,
         }
     }
@@ -195,6 +199,30 @@ impl App {
     }
 
     pub fn update(&mut self, action: Action) -> Vec<Effect> {
+        if let Some(offset) = self.help {
+            let page = self.screen.rows.saturating_sub(2).max(1);
+            let next = match action {
+                Action::ToggleHelp | Action::Escape | Action::Activate => {
+                    self.help = None;
+                    return Vec::new();
+                }
+                Action::Quit => return vec![Effect::Quit],
+                Action::Resize(screen) => {
+                    self.screen = screen;
+                    self.help = Some(offset.min(super::help::max_scroll(screen)));
+                    return self.request();
+                }
+                Action::Previous | Action::Up => offset.saturating_sub(1),
+                Action::Next | Action::Down => offset.saturating_add(1),
+                Action::PageUp => offset.saturating_sub(page),
+                Action::PageDown => offset.saturating_add(page),
+                Action::First => 0,
+                Action::Last => u16::MAX,
+                _ => offset,
+            };
+            self.help = Some(next.min(super::help::max_scroll(self.screen)));
+            return Vec::new();
+        }
         let last = self.listing.entries.len().saturating_sub(1);
         // The viewer flips through images only; folders sort before them.
         let first = if self.viewer {
@@ -230,6 +258,10 @@ impl App {
                 return self.request();
             }
             Action::Rescan => return vec![Effect::Rescan],
+            Action::ToggleHelp => {
+                self.help = Some(0);
+                return Vec::new();
+            }
             Action::Edit => {
                 return match self.entry() {
                     Some(entry) if entry.kind == Kind::Image => {
@@ -361,6 +393,46 @@ pub(super) fn sample_app(names: &[&str]) -> App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn help_scrolls_without_changing_the_image_and_closes_before_the_viewer() {
+        let mut app = sample_app(&["a.png", "b.png"]);
+        app.update(Action::Resize(Screen {
+            columns: 40,
+            rows: 8,
+            ..Screen::default()
+        }));
+        app.update(Action::ToggleGrid);
+        app.update(Action::Activate);
+        let generation = app.generation;
+        app.update(Action::ToggleHelp);
+        for action in [
+            Action::Next,
+            Action::PageDown,
+            Action::Edit,
+            Action::Parent,
+            Action::Rescan,
+        ] {
+            assert!(app.update(action).is_empty());
+        }
+        assert!(app.help.unwrap() > 0);
+        assert_eq!((app.selected, app.generation), (0, generation));
+        app.update(Action::Last);
+        assert_eq!(app.help, Some(super::super::help::max_scroll(app.screen)));
+        app.update(Action::Resize(Screen {
+            columns: 100,
+            rows: 30,
+            ..app.screen
+        }));
+        assert_eq!(app.help, Some(0));
+        app.update(Action::Escape);
+        assert!(app.help.is_none() && app.viewer_from_grid());
+        app.update(Action::ToggleHelp);
+        assert!(matches!(
+            app.update(Action::Quit).as_slice(),
+            [Effect::Quit]
+        ));
+    }
 
     #[test]
     fn movement_clamps_pages_and_invalidates_old_results() {

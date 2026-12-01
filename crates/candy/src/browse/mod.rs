@@ -1,6 +1,7 @@
 //! Full-screen terminal image browser. Only the event loop writes to the tty.
 mod app;
 mod grid;
+mod help;
 mod listing;
 mod loader;
 mod view;
@@ -439,6 +440,7 @@ fn key_action(key: KeyEvent) -> Option<Action> {
         KeyCode::Backspace => Action::Parent,
         KeyCode::Char('r') => Action::Rescan,
         KeyCode::Char('e') => Action::Edit,
+        KeyCode::Char('?') => Action::ToggleHelp,
         KeyCode::Enter => Action::Activate,
         KeyCode::Esc => Action::Escape,
         KeyCode::Char('q') => Action::Quit,

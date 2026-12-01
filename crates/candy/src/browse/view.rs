@@ -68,6 +68,10 @@ pub(super) fn draw(
     shown: Option<Shown>,
     thumbs: &Thumbs,
 ) {
+    if let Some(offset) = app.help {
+        super::help::draw(frame, offset);
+        return;
+    }
     let area = frame.area();
     let height = area.height.saturating_sub(1);
     // Placeholder sizes were computed for the app's screen; a frame of
@@ -152,7 +156,10 @@ fn draw_list(frame: &mut Frame, list: Rect, app: &App, list_state: &mut ListStat
         title(app, inner.width),
         Rect::new(inner.x, inner.y, inner.width, inner.height.min(1)),
     );
-    let items = List::new(app.listing.entries.iter().map(|entry| entry.name.as_str()))
+    let items =
+        List::new(app.listing.entries.iter().map(|entry| {
+            grid::fit_middle(&entry.name, usize::from(inner.width.saturating_sub(2)))
+        }))
         .highlight_style(Style::new().add_modifier(Modifier::REVERSED))
         .highlight_symbol("> ");
     list_state.select(app.entry().map(|_| app.selected));
@@ -201,11 +208,21 @@ fn summary(images: usize, folders: usize) -> String {
     }
 }
 
-fn status(frame: &mut Frame, area: Rect, app: &App, thumbs: &Thumbs) {
-    if let Some(notice) = &app.notice {
-        frame.render_widget(Line::from(display_text(notice)), area);
-        return;
+fn compact_hint(width: u16) -> &'static str {
+    if width >= 16 {
+        "  ? help  q quit"
+    } else if width >= 8 {
+        "? q quit"
+    } else if width >= 3 {
+        "? q"
+    } else if width > 0 {
+        "q"
+    } else {
+        ""
     }
+}
+
+fn status(frame: &mut Frame, area: Rect, app: &App, thumbs: &Thumbs) {
     let entry = app.entry();
     let image = entry.is_some_and(|entry| entry.kind == Kind::Image);
     let index = if image {
@@ -237,56 +254,82 @@ fn status(frame: &mut Frame, area: Rect, app: &App, thumbs: &Thumbs) {
         ) => {
             let (w, h) = metadata.display_dimensions();
             let format = metadata.format.unwrap_or(&metadata.uti);
-            format!(
-                "  {format}  {w} × {h}  {}",
-                crate::inspect::human_size(*file_size)
-            )
+            vec![
+                format!(
+                    "  {format}  {w} × {h}  {}",
+                    crate::inspect::human_size(*file_size)
+                ),
+                format!("  {format}  {w} × {h}"),
+                format!("  {w} × {h}"),
+                String::new(),
+            ]
         }
-        (Some(Info::Folder { images, folders }), _) => format!("  {}", summary(*images, *folders)),
-        (None, Some(error)) => format!("  {}", display_text(error)),
-        (None, None) => String::new(),
+        (Some(Info::Folder { images, folders }), _) => {
+            vec![format!("  {}", summary(*images, *folders)), String::new()]
+        }
+        (None, Some(error)) => vec![format!("  {}", display_text(error)), String::new()],
+        (None, None) => vec![String::new()],
     };
-    let narrow = app.screen.columns < 60;
-    let keys = match (image, narrow) {
-        (false, true) => "  ⏎ open  q quit",
-        (false, false) => "  ⏎ open  ⌫ up  q quit",
-        (true, true) => "  e edit  q quit",
-        _ if app.viewer_from_grid() => "  ⏎ grid  e edit  q quit",
-        _ if app.in_viewer() => "  ⏎ list  e edit  q quit",
-        _ if app.in_grid() => "  ⏎ view  ⇥ list  e edit  q quit",
-        _ => "  ⏎ view  ⇥ grid  e edit  q quit",
+    let context = match (image, app.screen.columns < 60) {
+        (false, true) => "⏎ open",
+        (false, false) => "⏎ open  ⌫ up",
+        (true, true) => "e edit",
+        _ if app.viewer_from_grid() => "⏎ grid  e edit",
+        _ if app.in_viewer() => "⏎ list  e edit",
+        _ if app.in_grid() => "⏎ view  ⇥ list  e edit",
+        _ => "⏎ view  ⇥ grid  e edit",
     };
-    let hint = Line::from(keys).style(Style::new().add_modifier(Modifier::DIM));
     let name = entry.map_or("", |entry| &entry.name);
-    let index_w = index.len() as u16;
-    let name_full = Line::raw(name).width() as u16;
-    let details_full = Line::raw(&details).width() as u16;
-    // Keep the dimensions readable when a filename has to be truncated, but
-    // let a long error yield to the name it belongs to.
-    let reserved = if error.is_some() { 0 } else { details_full };
-    let hint_w = if area.width
-        >= index_w
-            .saturating_add(reserved)
-            .saturating_add(hint.width() as u16 + 8)
+    let width = usize::from(area.width);
+    let index_width = index.len();
+    let minimum_name = Line::raw(name).width().min(16);
+    let full_hint = format!("  {context}  ? help  q quit");
+    let hint = if app.notice.is_none()
+        && index_width
+            + minimum_name
+            + Line::raw(&details[0]).width()
+            + Line::raw(&full_hint).width()
+            <= width
     {
-        hint.width() as u16
+        full_hint.as_str()
     } else {
-        0
+        compact_hint(area.width)
     };
-    let room = area.width.saturating_sub(index_w).saturating_sub(hint_w);
-    let name_w = room.saturating_sub(reserved).min(name_full);
-    let details_w = room.saturating_sub(name_w).min(details_full);
-    let mut x = area.x;
-    for (line, width) in [
-        (Line::from(index), index_w),
-        (Line::from(name), name_w),
-        (Line::from(details), details_w),
-    ] {
-        let width = width.min(area.right().saturating_sub(x));
-        frame.render_widget(line, Rect::new(x, area.y, width, 1));
-        x += width;
+    let hint_width = Line::raw(hint).width() as u16;
+    let room = area.width.saturating_sub(hint_width);
+    if let Some(notice) = &app.notice {
+        frame.render_widget(
+            Line::raw(grid::fit_middle(&display_text(notice), usize::from(room))),
+            Rect::new(area.x, area.y, room, 1),
+        );
+    } else {
+        let budget = usize::from(room).saturating_sub(index_width + minimum_name);
+        let details = details
+            .iter()
+            .find(|text| Line::raw(*text).width() <= budget)
+            .unwrap();
+        let details_width = Line::raw(details).width() as u16;
+        let index_width = index_width.min(usize::from(room)) as u16;
+        let name_width = usize::from(room.saturating_sub(index_width + details_width))
+            .min(Line::raw(name).width()) as u16;
+        let mut x = area.x;
+        for (line, width) in [
+            (Line::raw(index), index_width),
+            (
+                Line::raw(grid::fit_middle(name, usize::from(name_width))),
+                name_width,
+            ),
+            (Line::raw(details), details_width),
+        ] {
+            frame.render_widget(line, Rect::new(x, area.y, width, 1));
+            // Keep metadata next to short names, rather than across empty space.
+            x += width;
+        }
     }
-    frame.render_widget(hint, Rect::new(area.right() - hint_w, area.y, hint_w, 1));
+    frame.render_widget(
+        Line::raw(hint),
+        Rect::new(area.right() - hint_width, area.y, hint_width, 1),
+    );
 }
 
 #[cfg(test)]
@@ -297,6 +340,130 @@ mod tests {
 
     fn row(buf: &Buffer, y: u16) -> String {
         (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect()
+    }
+
+    #[test]
+    fn narrow_status_keeps_help_quit_and_filename_ends_before_optional_details() {
+        let mut app = sample_app(&["screenshot-2026-12-01-light.png"]);
+        app.info = Some(Info::File {
+            metadata: candy_macos::Metadata {
+                uti: "public.png".into(),
+                format: Some("PNG"),
+                width: 1920,
+                height: 1080,
+                orientation: 1,
+                color_model: None,
+                depth: None,
+                has_alpha: false,
+                is_float: false,
+                is_indexed: false,
+                profile: None,
+                dpi: None,
+                images: 1,
+            },
+            file_size: 3_000_000,
+        });
+        for width in [100, 80, 70, 64, 59, 40, 24, 16, 8, 3, 1] {
+            app.screen = Screen {
+                columns: width,
+                rows: 8,
+                ..Screen::default()
+            };
+            let mut terminal = Terminal::new(TestBackend::new(width, 8)).unwrap();
+            terminal
+                .draw(|frame| {
+                    draw(
+                        frame,
+                        &app,
+                        &mut ListState::default(),
+                        None,
+                        &Thumbs::default(),
+                    )
+                })
+                .unwrap();
+            let footer = row(terminal.backend().buffer(), 7);
+            if width >= 16 {
+                assert!(footer.ends_with("? help  q quit"), "{width}: {footer}");
+            }
+            if width >= 40 {
+                assert!(footer.contains(".png"), "{width}: {footer}");
+            }
+            if width >= 64 {
+                assert!(footer.contains("1920 × 1080"), "{width}: {footer}");
+            }
+            assert!(footer.contains('q'));
+        }
+        app.notice = Some("Cannot open the selected file: permission denied".into());
+        let mut terminal = Terminal::new(TestBackend::new(40, 8)).unwrap();
+        terminal
+            .draw(|frame| {
+                draw(
+                    frame,
+                    &app,
+                    &mut ListState::default(),
+                    None,
+                    &Thumbs::default(),
+                )
+            })
+            .unwrap();
+        assert!(row(terminal.backend().buffer(), 7).ends_with("? help  q quit"));
+    }
+
+    #[test]
+    fn help_replaces_placeholders_and_scrolls_to_the_last_shortcut() {
+        let mut app = sample_app(&["a.png"]);
+        app.update(Action::Resize(Screen {
+            columns: 40,
+            rows: 8,
+            ..Screen::default()
+        }));
+        app.update(Action::ToggleHelp);
+        let shown = Shown {
+            generation: app.generation,
+            id: 123,
+            columns: 4,
+            rows: 3,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(40, 8)).unwrap();
+        terminal
+            .draw(|frame| {
+                draw(
+                    frame,
+                    &app,
+                    &mut ListState::default(),
+                    Some(shown),
+                    &Thumbs::default(),
+                )
+            })
+            .unwrap();
+        assert!(row(terminal.backend().buffer(), 0).contains("Keyboard shortcuts"));
+        assert!((0..8).all(|y| !row(terminal.backend().buffer(), y).contains('\u{10eeee}')));
+        app.update(Action::Last);
+        terminal
+            .draw(|frame| {
+                draw(
+                    frame,
+                    &app,
+                    &mut ListState::default(),
+                    Some(shown),
+                    &Thumbs::default(),
+                )
+            })
+            .unwrap();
+        assert!((1..7).any(|y| row(terminal.backend().buffer(), y).contains("Quit browser")));
+        app.update(Action::Escape);
+        terminal
+            .draw(|frame| {
+                draw(
+                    frame,
+                    &app,
+                    &mut ListState::default(),
+                    Some(shown),
+                    &Thumbs::default(),
+                )
+            })
+            .unwrap();
+        assert!((0..7).any(|y| row(terminal.backend().buffer(), y).contains('\u{10eeee}')));
     }
 
     #[test]
@@ -414,7 +581,7 @@ mod tests {
             .unwrap();
         let status = row(terminal.backend().buffer(), 9);
         assert!(status.starts_with("cups/  14 images, 1 folder"), "{status}");
-        assert!(status.trim_end().ends_with("⏎ open  ⌫ up  q quit"));
+        assert!(status.trim_end().ends_with("⏎ open  ⌫ up  ? help  q quit"));
         app.selected = 2;
         app.info = Some(Info::Folder {
             images: 0,
@@ -493,7 +660,7 @@ mod tests {
         assert!(
             status
                 .trim_end()
-                .ends_with("⏎ view  ⇥ list  e edit  q quit")
+                .ends_with("⏎ view  ⇥ list  e edit  ? help  q quit")
         );
         app.update(Action::Previous);
         terminal

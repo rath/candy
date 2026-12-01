@@ -163,8 +163,13 @@ returns to the grid.
 | Tab | Switch between the list and the grid |
 | `e` | Open the selected image in Candy.app and keep browsing |
 | `r` | Rescan the folder and refresh its previews |
+| `?` | Show keyboard help; scroll with arrows or Page Up/Down, close with `?` or Esc |
 | Esc | Return from the large image or the grid, or quit from the list |
 | `q`, Ctrl-C | Quit |
+
+The status line always keeps help and quit hints visible, shortening filenames
+in the middle and reducing metadata when space is limited. Help preserves the
+selected image and view; `q` and Ctrl-C also quit directly from help.
 
 The large image skips folders, so arrow keys flip through images only.
 Leaving a folder selects it in its parent. Below 60 columns the list view
