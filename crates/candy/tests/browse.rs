@@ -250,6 +250,38 @@ fn remote_tmux_sends_quiet_inline_chunks_through_passthrough() {
 
 #[cfg(feature = "media")]
 #[test]
+fn missing_ffmpeg_keeps_image_browsing_and_shows_installation_guidance() {
+    let temp = tempfile::tempdir().unwrap();
+    image::RgbImage::from_pixel(2, 2, image::Rgb([200, 100, 20]))
+        .save(temp.path().join("a.png"))
+        .unwrap();
+    std::fs::write(temp.path().join("b.mp4"), []).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_candy"));
+    command
+        .args(["browse", "--display", "kitty"])
+        .arg(temp.path())
+        .env_remove("TMUX")
+        .env("PATH", temp.path().join("no-tools"));
+    let mut saw_image = false;
+    let mut saw_guidance = false;
+    let output = common::run(command, None, None, |bytes, master| {
+        let text = String::from_utf8_lossy(bytes);
+        if !saw_image && text.contains('\u{10eeee}') {
+            saw_image = true;
+            master.write_all(b"j").unwrap();
+        } else if saw_image && !saw_guidance && text.contains("FFmpeg") {
+            saw_guidance = true;
+            master.write_all(b"q").unwrap();
+        }
+    });
+    assert!(saw_image && saw_guidance);
+    assert!(output.status.success());
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("install") && text.contains("\x1b[?1049l"));
+}
+
+#[cfg(feature = "media")]
+#[test]
 #[ignore = "requires ffmpeg and ffprobe on PATH"]
 fn ffmpeg_video_plays_seeks_and_returns_from_local_tmux_with_cleanup() {
     use base64::{Engine, engine::general_purpose::STANDARD};

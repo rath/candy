@@ -28,6 +28,9 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
         timeout-minutes: 8
+      - run: cargo clippy --locked -p candy --all-targets --no-default-features -- -D warnings
+      - run: cargo test --locked -p candy --no-default-features
+        timeout-minutes: 3
       - run: scripts/build-app.sh --debug
       - run: scripts/swift.sh test
   media:
@@ -43,5 +46,5 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked --workspace --all-features
         timeout-minutes: 8
-      - run: cargo test --locked -p candy --features media ffmpeg_ -- --ignored
+      - run: cargo test --locked -p candy ffmpeg_ -- --ignored
         timeout-minutes: 3

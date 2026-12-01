@@ -1,9 +1,11 @@
-# Optional terminal media
+# Terminal media
 
-`cargo build --locked --release -p candy --features media` enables video and
-audio in `candy browse`. Default features are empty. The app build and release
-scripts continue to build the default CLI; no media code enters `candy-ffi` or
-the Swift editor. Installing FFmpeg is separate from compiling Candy.
+The CLI enables the `media` Cargo feature by default, including the helper in
+the app bundle and Homebrew installation. FFmpeg is installed separately and
+is needed only when previewing or playing media. Missing tools show installation
+guidance; image browsing and editing work without them. No media code enters
+`candy-ffi` or the Swift editor. Use `--no-default-features` to build an image-only
+CLI without the audio dependency.
 
 ## Playback
 
@@ -53,12 +55,12 @@ FFmpeg build. FFmpeg 6 or newer is recommended.
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
-cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-cargo test --locked --workspace --all-features
+cargo clippy --locked -p candy --all-targets --no-default-features -- -D warnings
+cargo test --locked -p candy --no-default-features
 # External-tool tests generate only synthetic media:
-cargo test --locked -p candy --features media ffmpeg_ -- --ignored
+cargo test --locked -p candy ffmpeg_ -- --ignored
 # Requires a working audio output device; the test output is muted:
-cargo test --locked -p candy --features media audio_device_ -- --ignored
+cargo test --locked -p candy audio_device_ -- --ignored
 ```
 
 The automated terminal test drives a controlling PTY, emulates the Kitty file
@@ -73,12 +75,13 @@ it in Ghostty or kitty, then play a local clip with sound. Check pause, seek,
 resize, a neighboring scrolling pane and immediate quit. Preserve the user's
 terminal setup and foreground focus.
 
-To compare stripped CLI sizes, build the same revision first without features,
-record `target/release/candy`, then rebuild with `--features media`. Cargo's
+To compare stripped CLI sizes, build the same revision with `--no-default-features`,
+record `target/release/candy`, then rebuild with the default features. Cargo's
 lockfile also records CPAL's other platform dependencies; those are not linked
 into macOS builds. No FFmpeg binary or codec library is linked into either CLI.
 
-Measured on Apple Silicon on 2026-12-01 with the repository's stripped release
-profile: default CLI 3,315,648 bytes; `media` CLI 3,498,928 bytes, an increase of
+Measured before the default changed, on Apple Silicon on 2026-12-01 with the
+repository's stripped release profile: image-only CLI 3,315,648 bytes;
+`media` CLI 3,498,928 bytes, an increase of
 183,280 bytes (5.53%). Neither binary links a non-system dynamic library.
 These figures exclude the separately installed FFmpeg tools and their codecs.

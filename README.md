@@ -181,20 +181,19 @@ viewer, and Esc returns to the list. Resizing keeps the current view and
 selection. The viewer keeps the directory title visible. The browser shows
 the first image or frame of each file. Use the editor for changes.
 
-### Optional video and audio playback
+### Video and audio playback
 
-Build the CLI with the opt-in `media` feature and install FFmpeg (`ffmpeg` and
-`ffprobe` must be on PATH):
+Video and audio playback is included in the CLI, including the Homebrew and
+app downloads. Install FFmpeg separately (`ffmpeg` and `ffprobe` must be on PATH):
 
 ```sh
 brew install ffmpeg
-cargo install --locked --path crates/candy --features media
 candy browse ~/Downloads
 candy browse clip.mp4
 candy browse recording.m4a
 ```
 
-This build also lists common video and audio files, such as MP4, MOV, MKV,
+The browser also lists common video and audio files, such as MP4, MOV, MKV,
 WebM, MP3, M4A, WAV, FLAC and Opus. A video has a still preview; an audio file
 shows its duration and an Audio label. Selecting a file in the directory list
 is silent; press Enter to play it with sound through the Mac's default audio
@@ -221,10 +220,13 @@ terminal rendering drops frames without interrupting audio. Resizing preserves
 position and pause state, restarting the decoders at that position. Both media
 files and images stay read-only.
 
-The default CLI, app bundle and GUI have no media playback dependency. The
-feature adds only PCM audio output through CPAL; codec libraries are not linked
-or bundled. FFmpeg has its own installation size. Playback does not launch
-another app or window, and it stops when you leave the viewer or quit Candy.
+The CLI adds PCM audio output through CPAL; codec libraries are not linked or
+bundled. FFmpeg has its own installation size and is needed only for media
+previews and playback. Without it, those files show installation guidance;
+image browsing and editing still work. The GUI remains an image editor.
+Playback does not launch another app or window, and it stops when you leave
+the viewer or quit Candy. For an image-only CLI, build with
+`cargo install --locked --path crates/candy --no-default-features`.
 Over SSH, sound plays on the Mac running Candy, not on the SSH client. The
 browser still requires a Kitty-compatible terminal, including for audio.
 See [terminal media implementation and checks](docs/terminal-media.md).

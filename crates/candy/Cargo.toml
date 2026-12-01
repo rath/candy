@@ -7,8 +7,8 @@ license.workspace = true
 authors.workspace = true
 
 [features]
-default = []
-# Optional terminal playback. Codecs stay in the user's FFmpeg installation.
+default = ["media"]
+# Disable with --no-default-features. Codecs stay in the user's FFmpeg installation.
 media = ["dep:cpal"]
 
 [dependencies]

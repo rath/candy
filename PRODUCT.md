@@ -22,12 +22,13 @@ navigation, a full-width viewer, oriented image dimensions and file size
 support reviewing a folder. The selected file opens in the native editor
 while the browser keeps its place.
 
-An optional CLI-only `media` build extends the same browser to video and audio
-files. Enter starts playback with sound, with pause, seek and mute controls;
+The CLI extends the same browser to video and audio files when FFmpeg is
+installed separately. Enter starts playback with sound, with pause, seek and mute controls;
 passing a media file directly starts playback immediately. Leaving the viewer
 stops playback. Video keeps its original resolution at a reduced frame rate for
 quick inspection in the terminal. It uses an external FFmpeg installation and
-the Mac's audio output; the default build and native editor remain image-only.
+the Mac's audio output. Playback is included by default in the CLI; an image-only
+CLI can be built with `--no-default-features`. The native editor remains image-only.
 
 Kitty terminal display; region extraction; region and OCR text mosaic; highlighter; resize; 90° rotation; transparency flattening; pixel color readout with a magnifying loupe. Open anything macOS Image I/O decodes, including PNG, JPEG, WebP, HEIC, AVIF, GIF, TIFF, BMP, PSD and camera RAW; export PNG, JPEG, HEIC, WebP, AVIF (where macOS encodes it), TIFF, GIF, BMP, JPEG 2000 and TGA. OCR stays on the Mac. Native document windows support macOS tabs, menus, save sheets, and unsaved-change confirmation. Full-resolution pixels remain authoritative even when the display preview is reduced.
 
