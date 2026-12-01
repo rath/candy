@@ -47,6 +47,7 @@ enum Message {
 }
 
 const HANDOFF_TIMEOUT: Duration = Duration::from_millis(500);
+const LOADING_DELAY: Duration = Duration::from_millis(150);
 // The browser has no GUI fallback; `r` decodes and sends the preview again.
 const HANDOFF_TIMEOUT_ERROR: &str = "Terminal did not read the preview file; check tmux allow-passthrough (use all), then press r to retry";
 
@@ -104,6 +105,7 @@ struct Session {
     shown: Option<view::Shown>,
     pending: Vec<PendingFile>,
     thumbs: Thumbs,
+    painted_at: Instant,
 }
 
 impl Session {
@@ -122,6 +124,7 @@ impl Session {
             shown: None,
             pending: Vec::new(),
             thumbs: Thumbs::default(),
+            painted_at: Instant::now(),
         };
         // try_init installs a process-wide hook that writes to stdout. A
         // caught decoder panic must become a preview error inside the TUI.
@@ -164,13 +167,14 @@ impl Session {
             Target::Preview(placement) => placement.generation == app.generation,
             Target::Thumbnail { request, .. } => {
                 thumbs.is_current(request)
-                    && matches!(thumbs.map.get(&request.path), Some(Thumb::Uploading))
+                    && matches!(thumbs.map.get(&request.path), Some(Thumb::Uploading(_)))
             }
         });
         // A frame of placeholder cells is tens of kilobytes. Without
         // synchronized output, the terminal (or tmux) can paint it halfway,
         // showing the top rows of an image or a cell without its diacritics.
         execute!(self.terminal.backend_mut(), BeginSynchronizedUpdate)?;
+        self.painted_at = Instant::now();
         self.terminal.draw(|frame| {
             view::draw(frame, app, &mut self.list, self.shown, &self.thumbs);
         })?;
@@ -276,7 +280,13 @@ impl Session {
                             rows,
                         },
                     });
-                    Thumb::Uploading
+                    Thumb::Uploading(
+                        self.thumbs
+                            .map
+                            .get(&request.path)
+                            .and_then(Thumb::loading_since)
+                            .unwrap_or_else(Instant::now),
+                    )
                 }
                 Ok(Sent {
                     id,
@@ -328,7 +338,7 @@ impl Session {
     /// Receive input and decoded images even while local tmux has PNGs in flight.
     /// A completed or failed handoff needs a frame before an old ID is deleted.
     fn receive(&mut self, rx: &Receiver<Message>, app: &mut App) -> Result<Option<Message>> {
-        while !self.pending.is_empty() {
+        loop {
             let mut finished = false;
             let mut index = 0;
             while index < self.pending.len() {
@@ -344,14 +354,39 @@ impl Session {
             if finished {
                 return Ok(None);
             }
-            match rx.recv_timeout(Duration::from_millis(10)) {
+            let redraw = loading_redraw(app, &self.thumbs, self.painted_at);
+            let timeout = redraw
+                .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+                .into_iter()
+                .chain((!self.pending.is_empty()).then_some(Duration::from_millis(10)))
+                .min();
+            let Some(timeout) = timeout else {
+                return rx.recv().map(Some).context("Browser workers stopped");
+            };
+            match rx.recv_timeout(timeout) {
                 Ok(message) => return Ok(Some(message)),
-                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Timeout) => {
+                    if redraw.is_some_and(|deadline| Instant::now() >= deadline) {
+                        return Ok(None);
+                    }
+                }
                 Err(error) => return Err(error).context("Browser workers stopped"),
             }
         }
-        rx.recv().map(Some).context("Browser workers stopped")
     }
+}
+
+/// Wake once when a pending preview first needs a loading label. Comparing
+/// with the last frame also catches a deadline crossed while drawing it.
+fn loading_redraw(app: &App, thumbs: &Thumbs, after: Instant) -> Option<Instant> {
+    if app.help.is_some() {
+        return None;
+    }
+    app.loading_deadline()
+        .filter(|deadline| *deadline > after)
+        .into_iter()
+        .chain(thumbs.loading_deadline(app, after))
+        .min()
 }
 
 impl Drop for Session {
@@ -562,4 +597,35 @@ fn update(app: &mut App, action: Action, request: &mut Option<Request>) -> bool 
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use app::sample_app;
+
+    #[test]
+    fn loading_wakes_once_and_ignores_completed_or_hidden_previews() {
+        let mut app = sample_app(&["a.png"]);
+        app.update(Action::Resize(Screen {
+            columns: 80,
+            rows: 24,
+            ..Screen::default()
+        }));
+        let mut thumbs = Thumbs::default();
+        let deadline = app.loading_deadline().unwrap();
+        let before = deadline - LOADING_DELAY;
+        assert_eq!(loading_redraw(&app, &thumbs, before), Some(deadline));
+        assert_eq!(loading_redraw(&app, &thumbs, deadline), None);
+        assert!(!app.apply_preview(app.generation - 1, Err("stale".into())));
+        assert_eq!(app.loading_deadline(), Some(deadline));
+        app.apply_preview(app.generation, Err("broken".into()));
+        assert_eq!(loading_redraw(&app, &thumbs, before), None);
+        app.update(Action::ToggleGrid);
+        thumbs.retain(&app);
+        let deadline = loading_redraw(&app, &thumbs, before).unwrap();
+        assert_eq!(loading_redraw(&app, &thumbs, deadline), None);
+        app.update(Action::ToggleHelp);
+        assert_eq!(loading_redraw(&app, &thumbs, before), None);
+    }
 }

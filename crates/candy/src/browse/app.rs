@@ -3,7 +3,7 @@ use super::{
     listing::{Entry, Kind, Listing},
 };
 use candy_macos::Metadata;
-use std::{ops::Range, path::PathBuf};
+use std::{ops::Range, path::PathBuf, time::Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Screen {
@@ -86,6 +86,7 @@ pub(super) struct App {
     pub grid_top: usize,
     /// Scroll position while the keyboard reference covers the frame.
     pub help: Option<u16>,
+    loading_since: Option<Instant>,
     viewer: bool,
 }
 
@@ -103,6 +104,7 @@ impl App {
             layout: Layout::List,
             grid_top: 0,
             help: None,
+            loading_since: None,
             viewer: false,
         }
     }
@@ -177,6 +179,7 @@ impl App {
         self.info = None;
         self.preview_error = None;
         self.notice = None;
+        self.loading_since = None;
         self.scroll();
         // Grid tiles carry their own details; only the viewer needs a preview.
         if self.in_grid() {
@@ -187,15 +190,23 @@ impl App {
             return Vec::new();
         }
         match self.entry() {
-            Some(entry) if entry.kind != Kind::Parent => vec![Effect::Request(Request {
-                generation: self.generation,
-                path: entry.path.clone(),
-                folder: entry.kind == Kind::Folder,
-                max_width,
-                max_height,
-            })],
+            Some(entry) if entry.kind != Kind::Parent => {
+                let request = Request {
+                    generation: self.generation,
+                    path: entry.path.clone(),
+                    folder: entry.kind == Kind::Folder,
+                    max_width,
+                    max_height,
+                };
+                self.loading_since = Some(Instant::now());
+                vec![Effect::Request(request)]
+            }
             _ => Vec::new(),
         }
+    }
+
+    pub fn loading_deadline(&self) -> Option<Instant> {
+        self.loading_since.map(|since| since + super::LOADING_DELAY)
     }
 
     pub fn update(&mut self, action: Action) -> Vec<Effect> {
@@ -349,6 +360,7 @@ impl App {
         if generation != self.generation {
             return false;
         }
+        self.loading_since = None;
         match result {
             Ok(info) => self.info = Some(info),
             Err(error) => self.preview_error = Some(error),

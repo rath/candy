@@ -16,6 +16,7 @@ use ratatui::{
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    time::Instant,
 };
 
 /// Target tile width in cells, frame included.
@@ -90,8 +91,9 @@ impl Grid {
 }
 
 pub(super) enum Thumb {
+    Loading(Instant),
     /// Sent as a local tmux file the terminal has not read yet.
-    Uploading,
+    Uploading(Instant),
     Ready {
         id: u32,
         columns: u16,
@@ -101,6 +103,15 @@ pub(super) enum Thumb {
     /// A folder without a cover image.
     Empty(Info),
     Failed(String),
+}
+
+impl Thumb {
+    pub fn loading_since(&self) -> Option<Instant> {
+        match self {
+            Self::Loading(since) | Self::Uploading(since) => Some(*since),
+            _ => None,
+        }
+    }
 }
 
 /// Thumbnails uploaded for one folder listing at one tile size.
@@ -132,6 +143,32 @@ impl Thumbs {
             .map(|entry| entry.path.as_path())
             .collect();
         self.map.retain(|path, _| kept.contains(path.as_path()));
+        if app.in_grid() && self.size.0 > 0 && self.size.1 > 0 {
+            let now = Instant::now();
+            for entry in &app.listing.entries[app.kept_tiles()] {
+                if entry.kind != Kind::Parent {
+                    self.map
+                        .entry(entry.path.clone())
+                        .or_insert(Thumb::Loading(now));
+                }
+            }
+        }
+    }
+
+    pub fn loading_deadline(&self, app: &App, after: Instant) -> Option<Instant> {
+        if !app.in_grid() {
+            return None;
+        }
+        app.listing.entries[app.visible_tiles()]
+            .iter()
+            .filter_map(|entry| self.map.get(&entry.path)?.loading_since())
+            .map(|since| since + super::LOADING_DELAY)
+            .filter(|deadline| *deadline > after)
+            .min()
+    }
+
+    fn missing_path(&self, path: &Path) -> bool {
+        matches!(self.map.get(path), None | Some(Thumb::Loading(_)))
     }
 
     /// Thumbnails to decode, most wanted first: the selection, the screen,
@@ -149,7 +186,7 @@ impl Thumbs {
         let mut seen = HashSet::new();
         order
             .filter_map(|index| app.listing.entries.get(index))
-            .filter(|entry| entry.kind != Kind::Parent && !self.map.contains_key(&entry.path))
+            .filter(|entry| entry.kind != Kind::Parent && self.missing_path(&entry.path))
             .filter(|entry| seen.insert(&entry.path))
             .map(|entry| Thumbnail {
                 scans: self.scans,
@@ -163,7 +200,7 @@ impl Thumbs {
     /// Whether a decoded thumbnail still belongs on screen or near it.
     pub fn wants(&self, app: &App, request: &Thumbnail) -> bool {
         self.is_current(request)
-            && !self.map.contains_key(&request.path)
+            && self.missing_path(&request.path)
             && app.listing.entries[app.kept_tiles()]
                 .iter()
                 .any(|entry| entry.path == request.path)
@@ -179,7 +216,14 @@ impl Thumbs {
 
 /// Draws the visible tiles. `images` is false while the frame and the
 /// thumbnails disagree about the screen size.
-pub(super) fn draw(frame: &mut Frame, area: Rect, app: &App, thumbs: &Thumbs, images: bool) {
+pub(super) fn draw(
+    frame: &mut Frame,
+    area: Rect,
+    app: &App,
+    thumbs: &Thumbs,
+    images: bool,
+    now: Instant,
+) {
     let grid = app.grid();
     let image_rows = grid.image_rows();
     for index in app.visible_tiles() {
@@ -213,6 +257,13 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, app: &App, thumbs: &Thumbs, im
                 note(frame, inner, "No images");
             }
             (_, Some(Thumb::Failed(_))) => note(frame, inner, "Cannot preview"),
+            (_, Some(thumb))
+                if thumb
+                    .loading_since()
+                    .is_some_and(|since| now >= since + super::LOADING_DELAY) =>
+            {
+                note(frame, inner, "Loading…");
+            }
             _ => {}
         }
         let name = Rect::new(inner.x, inner.bottom(), inner.width, 1);

@@ -3,7 +3,7 @@ use super::{
     app::{Info, Request},
     listing::Listing,
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::{
     collections::VecDeque,
     panic::catch_unwind,
@@ -185,10 +185,9 @@ fn load(path: &Path, folder: bool, max_width: u32, max_height: u32) -> Result<Lo
     let Some(cover) = listing.images().first() else {
         return Ok(Loaded::Empty(info));
     };
-    match candy_macos::load_preview(&cover.path, max_width, max_height) {
-        Ok(preview) => render(preview.pixels, info).map(Loaded::Picture),
-        Err(_) => Ok(Loaded::Empty(info)),
-    }
+    let preview = candy_macos::load_preview(&cover.path, max_width, max_height)
+        .with_context(|| format!("Cannot preview folder cover {}", cover.path.display()))?;
+    render(preview.pixels, info).map(Loaded::Picture)
 }
 
 fn render(pixels: image::RgbaImage, info: Info) -> Result<Rendered> {
@@ -218,6 +217,21 @@ mod tests {
         }));
         app.update(Action::ToggleGrid);
         app
+    }
+
+    #[test]
+    fn a_broken_folder_cover_is_an_error_not_an_empty_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            load(folder.path(), true, 64, 64).unwrap(),
+            Loaded::Empty(Info::Folder { images: 0, .. })
+        ));
+        std::fs::write(folder.path().join("broken.png"), b"not an image").unwrap();
+        let Err(error) = load(folder.path(), true, 64, 64) else {
+            panic!("a damaged folder cover must report an error");
+        };
+        assert!(error.to_string().contains("Cannot preview folder cover"));
+        assert!(error.to_string().contains("broken.png"));
     }
 
     fn take(loader: &Loader) -> Thumbnail {

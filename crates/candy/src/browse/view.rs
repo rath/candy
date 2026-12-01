@@ -11,6 +11,7 @@ use ratatui::{
     text::Line,
     widgets::{Block, Borders, List, ListState, Paragraph, Wrap},
 };
+use std::time::Instant;
 
 #[derive(Clone, Copy)]
 pub(super) struct Shown {
@@ -68,6 +69,17 @@ pub(super) fn draw(
     shown: Option<Shown>,
     thumbs: &Thumbs,
 ) {
+    draw_at(frame, app, list_state, shown, thumbs, Instant::now());
+}
+
+fn draw_at(
+    frame: &mut Frame,
+    app: &App,
+    list_state: &mut ListState,
+    shown: Option<Shown>,
+    thumbs: &Thumbs,
+    now: Instant,
+) {
     if let Some(offset) = app.help {
         super::help::draw(frame, offset);
         return;
@@ -90,7 +102,7 @@ pub(super) fn draw(
             area.width,
             height.saturating_sub(1),
         );
-        grid::draw(frame, tiles, app, thumbs, images);
+        grid::draw(frame, tiles, app, thumbs, images, now);
     } else {
         let width = app.list_width().min(area.width);
         let list = Rect::new(area.x, area.y, width, height);
@@ -99,7 +111,7 @@ pub(super) fn draw(
         }
         let pane = Rect::new(list.right(), area.y, area.width - width, height);
         if let Some(error) = &app.preview_error {
-            centered_text(frame, pane, error);
+            centered_text(frame, pane, &format!("{error} — press r to retry"));
         } else if let Some(message) = empty_message(app) {
             centered_text(frame, pane, &message);
         } else if let Some(shown) = shown
@@ -107,6 +119,11 @@ pub(super) fn draw(
             && images
         {
             draw_image(frame, pane, shown.id, shown.columns, shown.rows);
+        } else if app
+            .loading_deadline()
+            .is_some_and(|deadline| now >= deadline)
+        {
+            centered_text(frame, pane, "Loading…");
         }
     }
     if area.height > 0 {
@@ -242,7 +259,7 @@ fn status(frame: &mut Frame, area: Rect, app: &App, thumbs: &Thumbs) {
             _ => (None, None),
         }
     } else {
-        (app.info.as_ref(), None)
+        (app.info.as_ref(), app.preview_error.as_deref())
     };
     let details = match (info, error) {
         (
@@ -267,10 +284,15 @@ fn status(frame: &mut Frame, area: Rect, app: &App, thumbs: &Thumbs) {
         (Some(Info::Folder { images, folders }), _) => {
             vec![format!("  {}", summary(*images, *folders)), String::new()]
         }
-        (None, Some(error)) => vec![format!("  {}", display_text(error)), String::new()],
+        (None, Some(error)) => vec![
+            format!("  {}", display_text(error)),
+            "  Cannot preview".into(),
+            String::new(),
+        ],
         (None, None) => vec![String::new()],
     };
     let context = match (image, app.screen.columns < 60) {
+        _ if error.is_some() => "r retry",
         (false, true) => "⏎ open",
         (false, false) => "⏎ open  ⌫ up",
         (true, true) => "e edit",
@@ -292,6 +314,8 @@ fn status(frame: &mut Frame, area: Rect, app: &App, thumbs: &Thumbs) {
             <= width
     {
         full_hint.as_str()
+    } else if error.is_some() && area.width >= 24 {
+        "  r retry  ? help  q quit"
     } else {
         compact_hint(area.width)
     };
@@ -340,6 +364,71 @@ mod tests {
 
     fn row(buf: &Buffer, y: u16) -> String {
         (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect()
+    }
+
+    #[test]
+    fn loading_is_delayed_and_failure_replaces_it_with_retry_help() {
+        for grid in [false, true] {
+            let mut app = sample_app(&["a.png"]);
+            app.update(Action::Resize(Screen {
+                columns: 80,
+                rows: 12,
+                ..Screen::default()
+            }));
+            if grid {
+                app.update(Action::ToggleGrid);
+            }
+            let mut thumbs = Thumbs::default();
+            thumbs.retain(&app);
+            let deadline = if grid {
+                thumbs
+                    .map
+                    .get(&app.entry().unwrap().path)
+                    .unwrap()
+                    .loading_since()
+                    .unwrap()
+                    + super::super::LOADING_DELAY
+            } else {
+                app.loading_deadline().unwrap()
+            };
+            let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+            for (now, visible) in [
+                (deadline - std::time::Duration::from_millis(1), false),
+                (deadline, true),
+            ] {
+                terminal
+                    .draw(|frame| {
+                        draw_at(frame, &app, &mut ListState::default(), None, &thumbs, now)
+                    })
+                    .unwrap();
+                assert_eq!(
+                    (0..11).any(|y| row(terminal.backend().buffer(), y).contains("Loading…")),
+                    visible
+                );
+            }
+            if grid {
+                thumbs.map.insert(
+                    app.entry().unwrap().path.clone(),
+                    Thumb::Failed("Broken PNG".into()),
+                );
+            } else {
+                app.apply_preview(app.generation, Err("Broken PNG".into()));
+            }
+            terminal
+                .draw(|frame| {
+                    draw_at(
+                        frame,
+                        &app,
+                        &mut ListState::default(),
+                        None,
+                        &thumbs,
+                        deadline,
+                    )
+                })
+                .unwrap();
+            assert!((0..11).all(|y| !row(terminal.backend().buffer(), y).contains("Loading…")));
+            assert!(row(terminal.backend().buffer(), 11).contains("r retry"));
+        }
     }
 
     #[test]

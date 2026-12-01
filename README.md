@@ -146,6 +146,9 @@ space at up to the image's original resolution. A selected folder previews its
 first image, and the status line counts its images and folders; for a file it
 shows the filename, format, oriented dimensions and file size. A damaged image
 displays its error in the preview pane and navigation continues.
+Previews that take more than 150 ms show a loading label. A damaged folder
+cover reports an error rather than looking empty; the folder still opens
+with Enter. Preview errors include an `r` retry hint.
 
 Tab switches to a grid of thumbnails, one tile per folder or image, sized to
 show at least two rows when the terminal is tall enough. Arrow keys move
