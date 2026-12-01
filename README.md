@@ -181,6 +181,49 @@ viewer, and Esc returns to the list. Resizing keeps the current view and
 selection. The viewer keeps the directory title visible. The browser shows
 the first image or frame of each file. Use the editor for changes.
 
+### Optional video and audio playback
+
+Build the CLI with the opt-in `media` feature and install FFmpeg (`ffmpeg` and
+`ffprobe` must be on PATH):
+
+```sh
+brew install ffmpeg
+cargo install --locked --path crates/candy --features media
+candy browse ~/Downloads
+candy browse clip.mp4
+candy browse recording.m4a
+```
+
+This build also lists common video and audio files, such as MP4, MOV, MKV,
+WebM, MP3, M4A, WAV, FLAC and Opus. A video has a still preview; an audio file
+shows its duration and an Audio label. Selecting a file is silent. Press Enter
+to play it in the terminal with sound through the Mac's default audio output.
+
+| Key during playback | Action |
+| --- | --- |
+| Space | Pause/resume, or replay a finished file |
+| ← / →, `h` / `l` | Seek backward/forward 5 seconds |
+| Home, `g` | Return to the beginning, preserving pause |
+| `r` | Restart or retry playback |
+| `m` | Mute/unmute |
+| ↑ / ↓, `k` / `j` | Open the previous/next file |
+| Enter / Esc | Stop and return to the list or grid |
+| `?` | Show help while playback continues |
+| `q`, Ctrl-C | Stop and quit |
+
+Video is a quick preview, capped at 854 × 480 pixels and 12 fps. Sound drives
+the playback clock; slow terminal rendering drops frames without interrupting
+audio. Resizing preserves position and pause state, restarting the decoders
+at that position. Both media files and images stay read-only.
+
+The default CLI, app bundle and GUI have no media playback dependency. The
+feature adds only PCM audio output through CPAL; codec libraries are not linked
+or bundled. FFmpeg has its own installation size. Playback does not launch
+another app or window, and it stops when you leave the viewer or quit Candy.
+Over SSH, sound plays on the Mac running Candy, not on the SSH client. The
+browser still requires a Kitty-compatible terminal, including for audio.
+See [terminal media implementation and checks](docs/terminal-media.md).
+
 Both stdin and stdout must be interactive. Automatic detection requires
 Ghostty or kitty with Kitty graphics and Unicode placeholders, directly or as
 the tmux client. Use `candy browse --display kitty` to try another terminal.

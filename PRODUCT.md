@@ -22,6 +22,12 @@ navigation, a full-width viewer, oriented image dimensions and file size
 support reviewing a folder. The selected file opens in the native editor
 while the browser keeps its place.
 
+An optional CLI-only `media` build extends the same browser to video and audio
+files. Enter starts playback with sound, with pause, seek and mute controls;
+leaving the viewer stops playback. Low-resolution, low-frame-rate video is for
+quick inspection in the terminal. It uses an external FFmpeg installation and
+the Mac's audio output; the default build and native editor remain image-only.
+
 Kitty terminal display; region extraction; region and OCR text mosaic; highlighter; resize; 90° rotation; transparency flattening; pixel color readout with a magnifying loupe. Open anything macOS Image I/O decodes, including PNG, JPEG, WebP, HEIC, AVIF, GIF, TIFF, BMP, PSD and camera RAW; export PNG, JPEG, HEIC, WebP, AVIF (where macOS encodes it), TIFF, GIF, BMP, JPEG 2000 and TGA. OCR stays on the Mac. Native document windows support macOS tabs, menus, save sheets, and unsaved-change confirmation. Full-resolution pixels remain authoritative even when the display preview is reduced.
 
 First GUI save creates a new file; subsequent saves can update that output. Originals remain protected, including aliases. The CLI replaces its input only when asked with `--in-place`. macOS 14+; release binaries support Apple Silicon. MIT open source; public releases are Developer ID signed and notarized, while ordinary source builds are ad-hoc signed for local use. Homebrew installs the app and CLI together.

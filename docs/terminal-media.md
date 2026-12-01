@@ -1,0 +1,67 @@
+# Optional terminal media
+
+`cargo build --locked --release -p candy --features media` enables video and
+audio in `candy browse`. Default features are empty. The app build and release
+scripts continue to build the default CLI; no media code enters `candy-ffi` or
+the Swift editor. Installing FFmpeg is separate from compiling Candy.
+
+## Playback
+
+- FFprobe reads bounded metadata in a worker. Attached pictures are excluded
+  from video selection; audio-only files can still contain album art.
+- FFmpeg applies rotation, normalizes video to 12 fps, and emits fitted RGB24
+  frames, no larger than 854 × 480. Sample aspect ratio affects preview sizing.
+- A second FFmpeg process emits PCM float samples at the output device's sample
+  rate and channel count. CPAL supplies CoreAudio output, not codecs.
+- The audio callback consumes a bounded half-second queue and advances the
+  sample clock. It never waits for the decoding thread. Underruns stall media
+  time; mute consumes samples normally; pause consumes none. Output latency is
+  subtracted from the video clock. Silent video uses a monotonic clock.
+- Video keeps only the latest due frame. A slow terminal cannot create an
+  unbounded frame queue. The main thread alone transmits graphics, using the
+  existing quiet Kitty commands, synchronized drawing and tmux passthrough.
+- Local tmux uses private temporary files containing raw RGB data. Only one
+  playback frame can await terminal consumption. SSH keeps inline transmission.
+- Seeking and resizing restart owned decoders at the requested position.
+  Generation checks reject old frames and transfers. Pause and mute survive
+  a resize. Escape, folder navigation and quit drop the worker, kill/reap its
+  processes, delete temporary files and restore the terminal.
+
+The file extension controls listing, while actual streams control playback.
+Unknown durations are shown as `--:--`; corrupt files, missing tools and missing
+audio devices report errors in the viewer. `r` retries; Esc returns to browsing.
+There are no playlists, network streams, subtitles or remote audio forwarding.
+HDR tone mapping is not currently applied. Format support follows the installed
+FFmpeg build. FFmpeg 6 or newer is recommended.
+
+## Verification
+
+```sh
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --locked --workspace --all-features
+# External-tool tests generate only synthetic media:
+cargo test --locked -p candy --features media ffmpeg_ -- --ignored
+# Requires a working audio output device; the test output is muted:
+cargo test --locked -p candy --features media audio_device_ -- --ignored
+```
+
+The automated terminal test drives a controlling PTY, emulates the Kitty file
+handoff, and checks playback, paused seeking, returning to the list and cleanup.
+It does not establish visual correctness in a real Ghostty/kitty window. For a
+manual check, run an isolated tmux server with the user's configuration, attach
+it in Ghostty or kitty, then play a local clip with sound. Check pause, seek,
+resize, a neighboring scrolling pane and immediate quit. Preserve the user's
+terminal setup and foreground focus.
+
+To compare stripped CLI sizes, build the same revision first without features,
+record `target/release/candy`, then rebuild with `--features media`. Cargo's
+lockfile also records CPAL's other platform dependencies; those are not linked
+into macOS builds. No FFmpeg binary or codec library is linked into either CLI.
+
+Measured on Apple Silicon on 2026-12-01 with the repository's stripped release
+profile: default CLI 3,315,648 bytes; `media` CLI 3,498,928 bytes, an increase of
+183,280 bytes (5.53%). Neither binary links a non-system dynamic library.
+These figures exclude the separately installed FFmpeg tools and their codecs.
