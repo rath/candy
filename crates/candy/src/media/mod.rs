@@ -1,0 +1,248 @@
+//! Optional terminal media engine. FFmpeg owns codecs; CPAL only outputs PCM.
+mod audio;
+#[cfg(test)]
+mod integration;
+mod player;
+mod process;
+
+use anyhow::{Context, Result, ensure};
+pub(crate) use player::{Player, Settings};
+use process::capture;
+use serde_json::Value;
+use std::{path::Path, process::Command, sync::atomic::AtomicBool};
+
+pub(crate) const FPS: u32 = 12;
+
+#[derive(Clone, Debug)]
+pub(crate) struct Video {
+    pub index: u32,
+    pub width: u32,
+    pub height: u32,
+    pub aspect: f64,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Metadata {
+    pub duration: Option<f64>,
+    pub video: Option<Video>,
+    pub audio: Option<u32>,
+}
+
+pub(crate) struct Frame {
+    pub rgb: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+fn number(value: &Value) -> Option<f64> {
+    value
+        .as_f64()
+        .or_else(|| value.as_str()?.parse().ok())
+        .filter(|n| n.is_finite())
+}
+
+fn metadata(value: &Value) -> Result<Metadata> {
+    let streams = value["streams"]
+        .as_array()
+        .context("FFprobe returned no streams")?;
+    let audio = streams
+        .iter()
+        .find(|s| s["codec_type"] == "audio")
+        .and_then(|s| s["index"].as_u64())
+        .and_then(|n| u32::try_from(n).ok());
+    let video = streams
+        .iter()
+        .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1)
+        .map(|s| -> Result<Video> {
+            let index = s["index"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .context("Invalid video stream index")?;
+            let width = s["width"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .context("Missing video width")?;
+            let height = s["height"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .context("Missing video height")?;
+            ensure!(width > 0 && height > 0, "Invalid video dimensions");
+            let sar = s["sample_aspect_ratio"]
+                .as_str()
+                .and_then(|s| s.split_once(':'))
+                .and_then(|(a, b)| Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?))
+                .filter(|n| n.is_finite() && *n > 0.0)
+                .unwrap_or(1.0);
+            let rotation = s["side_data_list"]
+                .as_array()
+                .and_then(|items| items.iter().find_map(|s| number(&s["rotation"])))
+                .or_else(|| number(&s["tags"]["rotate"]))
+                .unwrap_or(0.0);
+            let rotated = (rotation.round() as i64).rem_euclid(180) == 90;
+            let aspect = f64::from(width) * sar / f64::from(height);
+            Ok(if rotated {
+                Video {
+                    index,
+                    width: height,
+                    height: width,
+                    aspect: 1.0 / aspect,
+                }
+            } else {
+                Video {
+                    index,
+                    width,
+                    height,
+                    aspect,
+                }
+            })
+        })
+        .transpose()?;
+    ensure!(
+        audio.is_some() || video.is_some(),
+        "No playable audio or video stream"
+    );
+    let duration = number(&value["format"]["duration"])
+        .or_else(|| {
+            streams
+                .iter()
+                .filter_map(|s| number(&s["duration"]))
+                .reduce(f64::max)
+        })
+        .filter(|n| *n > 0.0);
+    Ok(Metadata {
+        duration,
+        video,
+        audio,
+    })
+}
+
+pub(crate) fn probe(path: &Path, cancel: &AtomicBool) -> Result<Metadata> {
+    let bytes = capture(Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "format=duration:stream=index,codec_type,width,height,sample_aspect_ratio,duration:stream_disposition=attached_pic:stream_tags=rotate:stream_side_data=rotation", "-of", "json"])
+        .arg(path), 256 * 1024, cancel)?;
+    metadata(&serde_json::from_slice(&bytes).context("Cannot read FFprobe metadata")?)
+}
+
+pub(crate) fn video_size(video: &Video, size: (u32, u32)) -> (u32, u32) {
+    let width = size.0.clamp(1, 854).min(video.width);
+    let height = size.1.clamp(1, 480).min(video.height);
+    if f64::from(width) / f64::from(height) > video.aspect {
+        (
+            (f64::from(height) * video.aspect).round().max(1.0) as u32,
+            height,
+        )
+    } else {
+        (
+            width,
+            (f64::from(width) / video.aspect).round().max(1.0) as u32,
+        )
+    }
+}
+
+fn decoder(path: &Path, position: f64) -> Command {
+    let mut command = Command::new("ffmpeg");
+    command
+        .args([
+            "-nostdin",
+            "-hide_banner",
+            "-v",
+            "error",
+            "-threads",
+            "1",
+            "-ss",
+        ])
+        .arg(format!("{:.6}", position.max(0.0)))
+        .arg("-i")
+        .arg(path)
+        .args(["-threads", "1", "-filter_threads", "1"]);
+    command
+}
+
+fn video_decoder(path: &Path, video: &Video, size: (u32, u32), position: f64) -> Command {
+    let mut command = decoder(path, position);
+    command.args([
+        "-map",
+        &format!("0:{}", video.index),
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        &format!(
+            "fps={FPS}:start_time=0,scale={}:{}:flags=fast_bilinear,setsar=1",
+            size.0, size.1
+        ),
+        "-pix_fmt",
+        "rgb24",
+        "-f",
+        "rawvideo",
+    ]);
+    command
+}
+
+pub(crate) fn preview(
+    path: &Path,
+    size: (u32, u32),
+    cancel: &AtomicBool,
+) -> Result<(Metadata, Option<Frame>)> {
+    let info = probe(path, cancel)?;
+    let frame = info
+        .video
+        .as_ref()
+        .map(|video| -> Result<Frame> {
+            let (width, height) = video_size(video, size);
+            let bytes = process::checked_frame_size(width, height)?;
+            let rgb = capture(
+                video_decoder(path, video, (width, height), 0.0).args(["-frames:v", "1", "pipe:1"]),
+                bytes,
+                cancel,
+            )?;
+            ensure!(
+                rgb.len() == bytes,
+                "Video contains no complete preview frame"
+            );
+            Ok(Frame { rgb, width, height })
+        })
+        .transpose()?;
+    Ok((info, frame))
+}
+
+pub(crate) fn timestamp(seconds: f64) -> String {
+    let seconds = seconds.max(0.0) as u64;
+    if seconds >= 3600 {
+        format!(
+            "{}:{:02}:{:02}",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
+        )
+    } else {
+        format!("{}:{:02}", seconds / 60, seconds % 60)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn probe_skips_cover_art_and_handles_rotation_and_pixel_aspect() {
+        let m = metadata(&json!({"format":{"duration":"23.5"},"streams":[
+            {"index":0,"codec_type":"video","disposition":{"attached_pic":1}},
+            {"index":1,"codec_type":"audio"},
+            {"index":2,"codec_type":"video","width":720,"height":480,"sample_aspect_ratio":"4:3","side_data_list":[{"rotation":-90}]}
+        ]})).unwrap();
+        assert_eq!(m.audio, Some(1));
+        assert_eq!(m.duration, Some(23.5));
+        let video = m.video.unwrap();
+        assert_eq!(video.index, 2);
+        assert_eq!(video_size(&video, (1200, 900)), (240, 480));
+    }
+
+    #[test]
+    fn probe_accepts_audio_without_duration_and_rejects_empty_streams() {
+        let m = metadata(&json!({"streams":[{"index":0,"codec_type":"audio"}]})).unwrap();
+        assert!(m.video.is_none() && m.duration.is_none());
+        assert!(metadata(&json!({"streams":[]})).is_err());
+    }
+}

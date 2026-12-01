@@ -323,7 +323,7 @@ pub(crate) fn send_file(
 ) -> Result<tempfile::TempPath> {
     let mut file = tempfile::Builder::new()
         .prefix("tty-graphics-protocol-candy-")
-        .suffix(".png")
+        .suffix(".bin")
         .tempfile()
         .context("Cannot create terminal preview file")?;
     file.write_all(png)

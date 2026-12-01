@@ -8,7 +8,11 @@ use std::{
     collections::VecDeque,
     panic::catch_unwind,
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, mpsc::Sender},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::Sender,
+    },
     thread,
 };
 
@@ -34,6 +38,8 @@ struct Mailbox {
 #[derive(Default)]
 pub(super) struct Loader {
     mailbox: Arc<(Mutex<Mailbox>, Condvar)>,
+    cancel: Arc<AtomicBool>,
+    workers: Vec<(thread::JoinHandle<()>, Arc<AtomicBool>)>,
 }
 
 enum Job {
@@ -54,14 +60,18 @@ impl Mailbox {
 
 impl Loader {
     pub fn start(tx: Sender<Message>) -> Result<Self> {
-        let loader = Self::default();
+        let mut loader = Self::default();
         let workers = thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4));
         for index in 0..workers {
             let mailbox = Arc::clone(&loader.mailbox);
             let tx = tx.clone();
-            thread::Builder::new()
+            let cancel = loader.cancel.clone();
+            let external = Arc::new(AtomicBool::new(false));
+            let active = external.clone();
+            let worker = thread::Builder::new()
                 .name(format!("candy-preview-{index}"))
-                .spawn(move || work(&mailbox, &tx))?;
+                .spawn(move || work(&mailbox, &tx, &cancel, &active))?;
+            loader.workers.push((worker, external));
         }
         Ok(loader)
     }
@@ -101,11 +111,24 @@ impl Drop for Loader {
     fn drop(&mut self) {
         let (lock, ready) = &*self.mailbox;
         lock.lock().unwrap().closed = true;
+        self.cancel.store(true, Ordering::Release);
         ready.notify_all();
+        // Native image workers own no subprocesses. Only wait for external
+        // decoders, whose nonblocking reads check cancellation every 5 ms.
+        for (worker, external) in self.workers.drain(..) {
+            if external.load(Ordering::Acquire) {
+                let _ = worker.join();
+            }
+        }
     }
 }
 
-fn work(mailbox: &(Mutex<Mailbox>, Condvar), tx: &Sender<Message>) {
+fn work(
+    mailbox: &(Mutex<Mailbox>, Condvar),
+    tx: &Sender<Message>,
+    cancel: &AtomicBool,
+    external: &AtomicBool,
+) {
     let (lock, ready) = mailbox;
     loop {
         let job = {
@@ -117,7 +140,18 @@ fn work(mailbox: &(Mutex<Mailbox>, Condvar), tx: &Sender<Message>) {
             if state.closed {
                 return;
             }
-            state.next().unwrap()
+            let job = state.next().unwrap();
+            let (path, folder) = match &job {
+                Job::Preview(r) => (&r.path, r.folder),
+                Job::Thumbnail(t) => (&t.path, t.folder),
+            };
+            // Set under the mailbox lock so Drop cannot miss a child that is
+            // about to start and skip joining its owner.
+            external.store(
+                !folder && super::listing::media_kind(path).is_some(),
+                Ordering::Release,
+            );
+            job
         };
         let sent = match job {
             Job::Preview(request) => tx.send(Message::Preview {
@@ -127,6 +161,7 @@ fn work(mailbox: &(Mutex<Mailbox>, Condvar), tx: &Sender<Message>) {
                     request.folder,
                     request.max_width,
                     request.max_height,
+                    cancel,
                 ),
             }),
             Job::Thumbnail(thumbnail) => {
@@ -135,6 +170,7 @@ fn work(mailbox: &(Mutex<Mailbox>, Condvar), tx: &Sender<Message>) {
                     thumbnail.folder,
                     thumbnail.size.0,
                     thumbnail.size.1,
+                    cancel,
                 );
                 tx.send(Message::Thumbnail {
                     request: thumbnail,
@@ -142,23 +178,37 @@ fn work(mailbox: &(Mutex<Mailbox>, Condvar), tx: &Sender<Message>) {
                 })
             }
         };
+        external.store(false, Ordering::Release);
         if sent.is_err() {
             return;
         }
     }
 }
 
-fn guarded(path: &Path, folder: bool, max_width: u32, max_height: u32) -> Result<Loaded, String> {
-    catch_unwind(|| load(path, folder, max_width, max_height))
+fn guarded(
+    path: &Path,
+    folder: bool,
+    max_width: u32,
+    max_height: u32,
+    cancel: &AtomicBool,
+) -> Result<Loaded, String> {
+    catch_unwind(|| load(path, folder, max_width, max_height, cancel))
         .map_err(|_| String::from("Image decoder panicked"))
         .and_then(|r| r.map_err(|error| format!("{error:#}")))
 }
 
 pub(super) struct Rendered {
-    pub png: Vec<u8>,
+    pub data: Vec<u8>,
+    pub format: Format,
     pub width: u32,
     pub height: u32,
     pub info: Info,
+}
+
+pub(super) enum Format {
+    Png,
+    #[cfg(feature = "media")]
+    Rgb,
 }
 
 pub(super) enum Loaded {
@@ -167,8 +217,29 @@ pub(super) enum Loaded {
     Empty(Info),
 }
 
-fn load(path: &Path, folder: bool, max_width: u32, max_height: u32) -> Result<Loaded> {
+fn load(
+    path: &Path,
+    folder: bool,
+    max_width: u32,
+    max_height: u32,
+    _cancel: &AtomicBool,
+) -> Result<Loaded> {
     if !folder {
+        #[cfg(feature = "media")]
+        if super::listing::media_kind(path).is_some() {
+            let (metadata, frame) = crate::media::preview(path, (max_width, max_height), _cancel)?;
+            let info = Info::Media(metadata);
+            return Ok(match frame {
+                Some(frame) => Loaded::Picture(Rendered {
+                    data: frame.rgb,
+                    format: Format::Rgb,
+                    width: frame.width,
+                    height: frame.height,
+                    info,
+                }),
+                None => Loaded::Empty(info),
+            });
+        }
         let preview = candy_macos::load_preview(path, max_width, max_height)?;
         let info = Info::File {
             metadata: preview.metadata,
@@ -179,10 +250,18 @@ fn load(path: &Path, folder: bool, max_width: u32, max_height: u32) -> Result<Lo
     // A folder shows its first image, the one opening it would select.
     let listing = Listing::scan(path)?;
     let info = Info::Folder {
-        images: listing.images().len(),
+        images: listing
+            .files()
+            .iter()
+            .filter(|e| e.kind == super::listing::Kind::Image)
+            .count(),
         folders: listing.folders(),
     };
-    let Some(cover) = listing.images().first() else {
+    let Some(cover) = listing
+        .files()
+        .iter()
+        .find(|e| e.kind == super::listing::Kind::Image)
+    else {
         return Ok(Loaded::Empty(info));
     };
     let preview = candy_macos::load_preview(&cover.path, max_width, max_height)
@@ -193,7 +272,8 @@ fn load(path: &Path, folder: bool, max_width: u32, max_height: u32) -> Result<Lo
 fn render(pixels: image::RgbaImage, info: Info) -> Result<Rendered> {
     let (width, height) = pixels.dimensions();
     Ok(Rendered {
-        png: crate::terminal::encode_png(pixels)?,
+        data: crate::terminal::encode_png(pixels)?,
+        format: Format::Png,
         width,
         height,
         info,
@@ -219,15 +299,54 @@ mod tests {
         app
     }
 
+    #[cfg(feature = "media")]
+    #[test]
+    #[ignore = "requires ffprobe on PATH"]
+    fn ffmpeg_thumbnail_probe_is_canceled_when_the_browser_closes() {
+        use std::{
+            ffi::CString,
+            os::unix::ffi::OsStrExt,
+            time::{Duration, Instant},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("blocked.mp4");
+        let name = CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: a terminated pathname in an owned test directory. FFprobe
+        // blocks opening this FIFO; cancellation must not wait for its input.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let loader = Loader::start(tx).unwrap();
+        loader.request(Request {
+            generation: 1,
+            path,
+            folder: false,
+            max_width: 64,
+            max_height: 64,
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !loader
+            .workers
+            .iter()
+            .any(|(_, active)| active.load(Ordering::Acquire))
+        {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(1));
+        }
+        thread::sleep(Duration::from_millis(20));
+        let closing = Instant::now();
+        drop(loader);
+        assert!(closing.elapsed() < Duration::from_secs(1));
+    }
+
     #[test]
     fn a_broken_folder_cover_is_an_error_not_an_empty_folder() {
         let folder = tempfile::tempdir().unwrap();
         assert!(matches!(
-            load(folder.path(), true, 64, 64).unwrap(),
+            load(folder.path(), true, 64, 64, &AtomicBool::new(false)).unwrap(),
             Loaded::Empty(Info::Folder { images: 0, .. })
         ));
         std::fs::write(folder.path().join("broken.png"), b"not an image").unwrap();
-        let Err(error) = load(folder.path(), true, 64, 64) else {
+        let Err(error) = load(folder.path(), true, 64, 64, &AtomicBool::new(false)) else {
             panic!("a damaged folder cover must report an error");
         };
         assert!(error.to_string().contains("Cannot preview folder cover"));

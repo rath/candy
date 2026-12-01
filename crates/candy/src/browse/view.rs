@@ -86,6 +86,11 @@ fn draw_at(
         super::help::draw(frame, offset);
         return;
     }
+    #[cfg(feature = "media")]
+    if let Some(state) = &app.playback {
+        super::playback::draw(frame, app, state, shown);
+        return;
+    }
     let area = frame.area();
     let height = area.height.saturating_sub(1);
     // Placeholder sizes were computed for the app's screen; a frame of
@@ -158,11 +163,15 @@ fn empty_message(app: &App) -> Option<String> {
         Some(Kind::Folder) if matches!(app.info, Some(Info::Folder { images: 0, .. })) => {
             Some("No images".into())
         }
+        #[cfg(feature = "media")]
+        Some(Kind::Audio | Kind::Video) if matches!(&app.info, Some(Info::Media(m)) if m.video.is_none()) => {
+            Some("Audio · Enter to play".into())
+        }
         _ => None,
     }
 }
 
-fn title(app: &App, width: u16) -> Line<'static> {
+pub(super) fn title(app: &App, width: u16) -> Line<'static> {
     let directory = &app.listing.directory;
     let title = std::env::home_dir()
         .and_then(|home| directory.strip_prefix(home).ok())
@@ -211,7 +220,7 @@ fn draw_list(frame: &mut Frame, list: Rect, app: &App, list_state: &mut ListStat
     );
 }
 
-fn centered_text(frame: &mut Frame, area: Rect, message: &str) {
+pub(super) fn centered_text(frame: &mut Frame, area: Rect, message: &str) {
     if area.is_empty() {
         return;
     }
@@ -260,12 +269,12 @@ fn compact_hint(width: u16) -> &'static str {
 
 fn status(frame: &mut Frame, area: Rect, app: &App, thumbs: &Thumbs) {
     let entry = app.entry();
-    let image = entry.is_some_and(|entry| entry.kind == Kind::Image);
+    let image = entry.is_some_and(|entry| entry.kind.is_file());
     let index = if image {
         format!(
             "{}/{}  ",
-            app.selected - app.listing.first_image + 1,
-            app.listing.images().len()
+            app.selected - app.listing.first_file + 1,
+            app.listing.files().len()
         )
     } else {
         String::new()
@@ -303,6 +312,23 @@ fn status(frame: &mut Frame, area: Rect, app: &App, thumbs: &Thumbs) {
         (Some(Info::Folder { images, folders }), _) => {
             vec![format!("  {}", summary(*images, *folders)), String::new()]
         }
+        #[cfg(feature = "media")]
+        (Some(Info::Media(metadata)), _) => {
+            let kind = if metadata.video.is_some() {
+                "Video"
+            } else {
+                "Audio"
+            };
+            let duration = metadata
+                .duration
+                .map(crate::media::timestamp)
+                .unwrap_or_else(|| "--:--".into());
+            vec![
+                format!("  {kind}  {duration}"),
+                format!("  {kind}"),
+                String::new(),
+            ]
+        }
         (None, Some(error)) => vec![
             format!("  {}", display_text(error)),
             "  Cannot preview".into(),
@@ -312,6 +338,7 @@ fn status(frame: &mut Frame, area: Rect, app: &App, thumbs: &Thumbs) {
     };
     let context = match (image, app.screen.columns < 60) {
         _ if error.is_some() => "r retry",
+        _ if entry.is_some_and(|entry| entry.kind.is_media()) => "⏎ play",
         (false, true) => "⏎ open",
         (false, false) => "⏎ open  ⌫ up",
         _ if app.viewer_from_grid() => "⏎ grid  e edit",

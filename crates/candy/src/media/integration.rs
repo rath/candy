@@ -1,0 +1,192 @@
+//! Synthetic media only. External-tool and audio-device checks are opt-in.
+use super::*;
+use std::{
+    sync::Mutex,
+    thread,
+    time::{Duration, Instant},
+};
+
+static AUDIO_DEVICE: Mutex<()> = Mutex::new(());
+
+fn ffmpeg(args: &[&str], path: &Path) {
+    let result = Command::new("ffmpeg")
+        .args(["-nostdin", "-v", "error"])
+        .args(args)
+        .arg(path)
+        .output()
+        .expect("install FFmpeg for this check");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+fn movie(path: &Path) {
+    ffmpeg(
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=96x64:rate=12:duration=4",
+            "-c:v",
+            "mpeg4",
+        ],
+        path,
+    );
+}
+
+fn settings() -> Settings {
+    Settings {
+        generation: 1,
+        position: 0.0,
+        size: (96, 64),
+        paused: true,
+        muted: true,
+    }
+}
+
+fn next(player: &Player, predicate: impl Fn(&player::Update) -> bool) -> player::Update {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(update) = player.take(true) {
+            assert!(update.error.is_none(), "{:?}", update.error);
+            if predicate(&update) {
+                return update;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for media update"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+#[ignore = "requires ffmpeg and ffprobe on PATH"]
+fn ffmpeg_reads_rotated_video_and_audio_without_cover_art() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source.mp4");
+    movie(&source);
+    let rotated = temp.path().join("rotated.mp4");
+    ffmpeg(
+        &[
+            "-display_rotation",
+            "90",
+            "-i",
+            source.to_str().unwrap(),
+            "-c",
+            "copy",
+        ],
+        &rotated,
+    );
+    let (metadata, frame) = preview(&rotated, (48, 48), &AtomicBool::new(false)).unwrap();
+    assert!(metadata.audio.is_none());
+    let frame = frame.unwrap();
+    assert_eq!((frame.width, frame.height), (32, 48));
+    assert_eq!(frame.rgb.len(), 32 * 48 * 3);
+    let audio = temp.path().join("audio.wav");
+    ffmpeg(
+        &["-f", "lavfi", "-i", "sine=frequency=440:duration=0.25"],
+        &audio,
+    );
+    let (metadata, frame) = preview(&audio, (48, 48), &AtomicBool::new(false)).unwrap();
+    assert!(metadata.audio.is_some() && metadata.video.is_none() && frame.is_none());
+    assert!((metadata.duration.unwrap() - 0.25).abs() < 0.001);
+}
+
+#[test]
+#[ignore = "requires ffmpeg and ffprobe on PATH"]
+fn ffmpeg_player_seeks_resizes_pauses_and_exits_without_waiting_for_eof() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source.mp4");
+    movie(&source);
+    let mut want = settings();
+    let player = Player::start(source, want).unwrap();
+    next(&player, |u| u.frame.is_some());
+    want.generation += 1;
+    want.position = 1.0;
+    want.size = (40, 40);
+    player.configure(want);
+    let update = next(&player, |u| {
+        u.generation == want.generation && u.frame.is_some()
+    });
+    assert_eq!(update.position, 1.0);
+    let frame = update.frame.unwrap();
+    assert_eq!((frame.width, frame.height), (40, 27));
+    want.paused = false;
+    player.configure(want);
+    next(&player, |u| u.position > 1.2);
+    want.paused = true;
+    player.configure(want);
+    thread::sleep(Duration::from_millis(40));
+    let position = player.take(false).unwrap().position;
+    thread::sleep(Duration::from_millis(80));
+    assert_eq!(player.take(false).unwrap().position, position);
+    let stopped = Instant::now();
+    drop(player);
+    assert!(stopped.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+#[ignore = "requires FFmpeg and a real audio output device; output is muted"]
+fn audio_device_plays_pcm_and_uses_the_sample_clock() {
+    let _device = AUDIO_DEVICE.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("sound.wav");
+    ffmpeg(
+        &["-f", "lavfi", "-i", "sine=frequency=440:duration=1"],
+        &source,
+    );
+    let mut want = settings();
+    want.paused = false;
+    let player = Player::start(source, want).unwrap();
+    next(&player, |u| u.position > 0.2);
+    want.paused = true;
+    player.configure(want);
+    thread::sleep(Duration::from_millis(60));
+    let paused = player.take(false).unwrap().position;
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(paused, player.take(false).unwrap().position);
+    want.paused = false;
+    player.configure(want);
+    let ended = next(&player, |u| u.ended);
+    assert!(ended.position >= 0.99);
+}
+
+#[test]
+#[ignore = "requires FFmpeg and a real audio output device; output is muted"]
+fn audio_device_keeps_video_running_after_the_audio_stream_ends() {
+    let _device = AUDIO_DEVICE.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("movie.mkv");
+    ffmpeg(
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=96x64:rate=12:duration=1.5",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=0.5",
+            "-c:v",
+            "mpeg4",
+            "-c:a",
+            "pcm_s16le",
+        ],
+        &source,
+    );
+    let player = Player::start(
+        source,
+        Settings {
+            paused: false,
+            ..settings()
+        },
+    )
+    .unwrap();
+    let done = next(&player, |u| u.ended);
+    assert!(done.position >= 1.4, "{}", done.position);
+    assert!(done.metadata.unwrap().video.is_some());
+}

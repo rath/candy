@@ -4,6 +4,8 @@ mod grid;
 mod help;
 mod listing;
 mod loader;
+#[cfg(feature = "media")]
+mod playback;
 mod view;
 
 use crate::{cli::Display, terminal};
@@ -78,7 +80,7 @@ impl PendingFile {
         }
         if Instant::now() >= self.deadline {
             ensure!(!self.retried, HANDOFF_TIMEOUT_ERROR);
-            self.path = terminal::send_file(io::stdout().lock(), &self.image.png, &self.control)?;
+            self.path = terminal::send_file(io::stdout().lock(), &self.image.data, &self.control)?;
             self.deadline = Instant::now() + HANDOFF_TIMEOUT;
             self.retried = true;
         }
@@ -106,6 +108,8 @@ struct Session {
     pending: Vec<PendingFile>,
     thumbs: Thumbs,
     painted_at: Instant,
+    #[cfg(feature = "media")]
+    player: Option<crate::media::Player>,
 }
 
 impl Session {
@@ -125,6 +129,8 @@ impl Session {
             pending: Vec::new(),
             thumbs: Thumbs::default(),
             painted_at: Instant::now(),
+            #[cfg(feature = "media")]
+            player: None,
         };
         // try_init installs a process-wide hook that writes to stdout. A
         // caught decoder panic must become a preview error inside the TUI.
@@ -204,11 +210,18 @@ impl Session {
             .context("Too many images on screen; make the terminal smaller")?;
         // Own the ID before the first byte goes out, including partial writes.
         self.live.push(id);
-        let control = terminal::placement_control(id, columns.into(), rows.into());
+        let control = match image.format {
+            loader::Format::Png => terminal::placement_control(id, columns.into(), rows.into()),
+            #[cfg(feature = "media")]
+            loader::Format::Rgb => format!(
+                "a=T,U=1,i={id},c={columns},r={rows},f=24,s={},v={},q=2",
+                image.width, image.height
+            ),
+        };
         let mut out = io::stdout().lock();
         let file = terminal::transmit(
             &mut out,
-            &image.png,
+            &image.data,
             &control,
             self.tmux,
             terminal::Transfer::Browser,
@@ -360,12 +373,26 @@ impl Session {
                 .into_iter()
                 .chain((!self.pending.is_empty()).then_some(Duration::from_millis(10)))
                 .min();
+            #[cfg(feature = "media")]
+            let timeout = if self.player.is_some() {
+                Some(
+                    timeout
+                        .unwrap_or(Duration::MAX)
+                        .min(Duration::from_millis(40)),
+                )
+            } else {
+                timeout
+            };
             let Some(timeout) = timeout else {
                 return rx.recv().map(Some).context("Browser workers stopped");
             };
             match rx.recv_timeout(timeout) {
                 Ok(message) => return Ok(Some(message)),
                 Err(RecvTimeoutError::Timeout) => {
+                    #[cfg(feature = "media")]
+                    if self.player.is_some() {
+                        return Ok(None);
+                    }
                     if redraw.is_some_and(|deadline| Instant::now() >= deadline) {
                         return Ok(None);
                     }
@@ -391,6 +418,10 @@ fn loading_redraw(app: &App, thumbs: &Thumbs, after: Instant) -> Option<Instant>
 
 impl Drop for Session {
     fn drop(&mut self) {
+        #[cfg(feature = "media")]
+        {
+            self.player = None;
+        }
         let mut out = io::stdout().lock();
         // A congested tmux client can discard a delete sent after a large
         // frame. Retry cleanup for every ID this session actually issued.
@@ -465,7 +496,9 @@ fn key_action(key: KeyEvent) -> Option<Action> {
     Some(match key.code {
         KeyCode::Down | KeyCode::Char('j') => Action::Down,
         KeyCode::Up | KeyCode::Char('k') => Action::Up,
-        KeyCode::Right | KeyCode::Char('l' | ' ') => Action::Next,
+        KeyCode::Right | KeyCode::Char('l') => Action::Next,
+        KeyCode::Char(' ') => Action::Space,
+        KeyCode::Char('m') => Action::Mute,
         KeyCode::Left | KeyCode::Char('h') => Action::Previous,
         KeyCode::PageUp => Action::PageUp,
         KeyCode::PageDown => Action::PageDown,
@@ -510,6 +543,8 @@ pub(crate) fn run(path: &Path, display: Display) -> Result<()> {
     let mut request = None;
     update(&mut app, Action::Resize(session.screen()?), &mut request);
     loop {
+        #[cfg(feature = "media")]
+        session.playback(&mut app);
         if let Some(request) = request.take()
             && request.generation == app.generation
         {

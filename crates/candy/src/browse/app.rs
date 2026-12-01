@@ -23,8 +23,16 @@ impl Default for Screen {
 }
 
 pub(super) enum Info {
-    File { metadata: Metadata, file_size: u64 },
-    Folder { images: usize, folders: usize },
+    File {
+        metadata: Metadata,
+        file_size: u64,
+    },
+    Folder {
+        images: usize,
+        folders: usize,
+    },
+    #[cfg(feature = "media")]
+    Media(crate::media::Metadata),
 }
 
 pub(super) struct Request {
@@ -44,6 +52,8 @@ pub(super) enum Layout {
 pub(super) enum Action {
     Previous,
     Next,
+    Space,
+    Mute,
     Up,
     Down,
     PageUp,
@@ -88,6 +98,8 @@ pub(super) struct App {
     pub help: Option<u16>,
     loading_since: Option<Instant>,
     viewer: bool,
+    #[cfg(feature = "media")]
+    pub playback: Option<super::playback::State>,
 }
 
 impl App {
@@ -106,6 +118,8 @@ impl App {
             help: None,
             loading_since: None,
             viewer: false,
+            #[cfg(feature = "media")]
+            playback: None,
         }
     }
 
@@ -183,6 +197,16 @@ impl App {
         self.notice = None;
         self.loading_since = None;
         self.scroll();
+        #[cfg(feature = "media")]
+        {
+            if self.viewer && self.kind().is_some_and(Kind::is_media) {
+                let playback = self.playback.get_or_insert_with(Default::default);
+                playback.seek = playback.position;
+                playback.error = None;
+                return Vec::new();
+            }
+            self.playback = None;
+        }
         // Grid tiles carry their own details; only the viewer needs a preview.
         if self.in_grid() {
             return Vec::new();
@@ -236,10 +260,46 @@ impl App {
             self.help = Some(next.min(super::help::max_scroll(self.screen)));
             return Vec::new();
         }
+        #[cfg(feature = "media")]
+        if let Some(playback) = &mut self.playback {
+            match action {
+                Action::Space if !playback.ended => {
+                    playback.paused = !playback.paused;
+                    return Vec::new();
+                }
+                Action::Mute => {
+                    playback.muted = !playback.muted;
+                    return Vec::new();
+                }
+                Action::Previous
+                | Action::Next
+                | Action::First
+                | Action::Rescan
+                | Action::Space => {
+                    let position = match action {
+                        Action::Previous => playback.position - 5.0,
+                        Action::Next => playback.position + 5.0,
+                        _ => 0.0,
+                    };
+                    let duration = playback
+                        .metadata
+                        .as_ref()
+                        .and_then(|m| m.duration)
+                        .unwrap_or(f64::MAX);
+                    playback.position = position.clamp(0.0, duration);
+                    playback.ended = false;
+                    if matches!(action, Action::Space | Action::Rescan) {
+                        playback.paused = false;
+                    }
+                    return self.request();
+                }
+                _ => {}
+            }
+        }
         let last = self.listing.entries.len().saturating_sub(1);
-        // The viewer flips through images only; folders sort before them.
+        // The viewer flips through files only; folders sort before them.
         let first = if self.viewer {
-            self.listing.first_image.min(last)
+            self.listing.first_file.min(last)
         } else {
             0
         };
@@ -251,7 +311,8 @@ impl App {
         };
         let selected = match action {
             Action::Previous => self.selected.saturating_sub(1).max(first),
-            Action::Next => self.selected.saturating_add(1).min(last),
+            Action::Next | Action::Space => self.selected.saturating_add(1).min(last),
+            Action::Mute => return Vec::new(),
             Action::Up if self.selected >= first + step => self.selected - step,
             Action::Up => self.selected,
             // Down stays put on the last row instead of sliding sideways.
@@ -286,7 +347,7 @@ impl App {
             Action::Activate => {
                 return match self.entry() {
                     None => Vec::new(),
-                    Some(entry) if entry.kind != Kind::Image => {
+                    Some(entry) if !entry.kind.is_file() => {
                         vec![Effect::Enter(entry.path.clone())]
                     }
                     Some(_) => {
@@ -328,7 +389,7 @@ impl App {
                     .unwrap_or_else(|| self.selected.min(listing.entries.len().saturating_sub(1)));
                 self.listing = listing;
                 self.scans += 1;
-                self.viewer &= self.kind() == Some(Kind::Image);
+                self.viewer &= self.kind().is_some_and(Kind::is_file);
                 return self.request();
             }
             Action::Entered(listing) => {
@@ -351,6 +412,10 @@ impl App {
             return Vec::new();
         }
         self.selected = selected;
+        #[cfg(feature = "media")]
+        {
+            self.playback = None;
+        }
         self.request()
     }
 
@@ -386,18 +451,27 @@ pub(super) fn sample_app(names: &[&str]) -> App {
                     } else if name.ends_with('/') {
                         Kind::Folder
                     } else {
-                        Kind::Image
+                        media_kind_for_test(name)
                     },
                 })
                 .collect(),
             longest_name: 30,
-            first_image: names
+            first_file: names
                 .iter()
                 .position(|name| !name.ends_with('/'))
                 .unwrap_or(names.len()),
         },
         0,
     )
+}
+
+#[cfg(test)]
+fn media_kind_for_test(name: &str) -> Kind {
+    if cfg!(feature = "media") {
+        super::listing::media_kind(std::path::Path::new(name)).unwrap_or(Kind::Image)
+    } else {
+        Kind::Image
+    }
 }
 
 #[cfg(test)]

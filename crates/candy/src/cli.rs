@@ -31,6 +31,12 @@ pub enum Display {
 #[derive(Subcommand)]
 pub enum Action {
     /// Browse images in a directory, starting at PATH if it names an image.
+    #[cfg_attr(
+        feature = "media",
+        command(
+            about = "Browse images, videos and audio in a directory, starting at PATH if it names a file."
+        )
+    )]
     Browse {
         #[arg(default_value = ".")]
         path: PathBuf,

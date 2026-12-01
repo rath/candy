@@ -1,0 +1,260 @@
+use super::{
+    Frame, Metadata,
+    audio::Audio,
+    process::{Process, ReadResult},
+};
+use anyhow::{Context, Result, ensure};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Settings {
+    pub generation: u64,
+    pub position: f64,
+    pub size: (u32, u32),
+    pub paused: bool,
+    pub muted: bool,
+}
+
+pub(crate) struct Update {
+    pub generation: u64,
+    pub metadata: Option<Metadata>,
+    pub position: f64,
+    pub frame: Option<Frame>,
+    pub ended: bool,
+    pub error: Option<String>,
+}
+
+pub(crate) struct Player {
+    pub path: PathBuf,
+    desired: Arc<Mutex<Settings>>,
+    latest: Arc<Mutex<Option<Update>>>,
+    cancel: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Player {
+    pub fn start(path: PathBuf, settings: Settings) -> Result<Self> {
+        let desired = Arc::new(Mutex::new(settings));
+        let latest = Arc::new(Mutex::new(None));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (want, updates, stopping, source) = (
+            desired.clone(),
+            latest.clone(),
+            cancel.clone(),
+            path.clone(),
+        );
+        let worker = thread::Builder::new()
+            .name("candy-media".into())
+            .spawn(move || {
+                let run = std::panic::catch_unwind(|| work(&source, &want, &updates, &stopping));
+                let error = match run {
+                    Ok(Ok(())) => return,
+                    Ok(Err(error)) => format!("{error:#}"),
+                    Err(_) => "Media decoder panicked".into(),
+                };
+                let settings = *want.lock().unwrap();
+                *updates.lock().unwrap() = Some(Update {
+                    generation: settings.generation,
+                    metadata: None,
+                    position: settings.position,
+                    frame: None,
+                    ended: false,
+                    error: Some(error),
+                });
+            })
+            .context("Cannot start media worker")?;
+        Ok(Self {
+            path,
+            desired,
+            latest,
+            cancel,
+            worker: Some(worker),
+        })
+    }
+
+    pub fn configure(&self, settings: Settings) {
+        *self.desired.lock().unwrap() = settings;
+    }
+
+    pub fn take(&self, with_frame: bool) -> Option<Update> {
+        self.latest.lock().unwrap().as_mut().map(|u| Update {
+            generation: u.generation,
+            metadata: u.metadata.clone(),
+            position: u.position,
+            frame: if with_frame { u.frame.take() } else { None },
+            ended: u.ended,
+            error: u.error.clone(),
+        })
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+struct Video {
+    process: Process,
+    width: u32,
+    height: u32,
+    bytes: Vec<u8>,
+    filled: usize,
+    index: u64,
+    ended: bool,
+}
+
+impl Video {
+    fn start(path: &Path, video: &super::Video, settings: Settings) -> Result<Self> {
+        let (width, height) = super::video_size(video, settings.size);
+        let bytes = vec![0; super::process::checked_frame_size(width, height)?];
+        let process = Process::spawn(
+            super::video_decoder(path, video, (width, height), settings.position).arg("pipe:1"),
+        )?;
+        Ok(Self {
+            process,
+            width,
+            height,
+            bytes,
+            filled: 0,
+            index: 0,
+            ended: false,
+        })
+    }
+
+    fn pump(&mut self, seconds: f64) -> Result<Option<Frame>> {
+        let mut latest = None;
+        // Bound work per iteration so decoding cannot starve PCM feeding or cancellation.
+        for _ in 0..64 {
+            if self.ended {
+                break;
+            }
+            if self.filled == self.bytes.len() {
+                let due = self.index as f64 / f64::from(super::FPS);
+                if due > seconds {
+                    break;
+                }
+                // Retain only the newest due frame. Even a slow decoder must
+                // show progress rather than discarding every late frame.
+                latest = Some(Frame {
+                    rgb: self.bytes.clone(),
+                    width: self.width,
+                    height: self.height,
+                });
+                self.index += 1;
+                self.filled = 0;
+            }
+            match self.process.read(&mut self.bytes[self.filled..])? {
+                ReadResult::Data(n) => self.filled += n,
+                ReadResult::Pending => break,
+                ReadResult::End => {
+                    ensure!(self.filled == 0, "Incomplete decoded video frame");
+                    self.ended = true;
+                }
+            }
+        }
+        Ok(latest)
+    }
+}
+
+fn work(
+    path: &Path,
+    desired: &Mutex<Settings>,
+    updates: &Mutex<Option<Update>>,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let metadata = super::probe(path, cancel)?;
+    let mut settings = *desired.lock().unwrap();
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let mut audio = metadata
+            .audio
+            .map(|index| {
+                Audio::start(
+                    path,
+                    index,
+                    settings.position,
+                    settings.paused,
+                    settings.muted,
+                )
+            })
+            .transpose()?;
+        let mut video = metadata
+            .video
+            .as_ref()
+            .map(|video| Video::start(path, video, settings))
+            .transpose()?;
+        let mut elapsed = 0.0;
+        let mut last = Instant::now();
+        let mut ended = false;
+        loop {
+            if cancel.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            let next = *desired.lock().unwrap();
+            if next.generation != settings.generation {
+                settings = next;
+                break;
+            }
+            // The monotonic fallback is used only when the file has no audio.
+            let now = Instant::now();
+            if audio.is_none() && !settings.paused && !ended {
+                elapsed += now.duration_since(last).as_secs_f64();
+            }
+            last = now;
+            settings.paused = next.paused;
+            settings.muted = next.muted;
+            if let Some(audio) = &mut audio {
+                audio.controls(settings.paused || ended, settings.muted);
+                if !ended {
+                    audio.pump()?;
+                }
+                elapsed = elapsed.max(audio.seconds());
+            }
+            let frame = if !ended {
+                video
+                    .as_mut()
+                    .map(|v| v.pump(elapsed))
+                    .transpose()?
+                    .flatten()
+            } else {
+                None
+            };
+            ended |= audio.as_ref().is_none_or(Audio::finished)
+                && video
+                    .as_ref()
+                    .is_none_or(|v| v.ended && elapsed >= v.index as f64 / f64::from(super::FPS));
+            let position = settings.position + elapsed;
+            let position = metadata.duration.map_or(position, |d| position.min(d));
+            let mut latest = updates.lock().unwrap();
+            let pending = latest
+                .take()
+                .filter(|u| u.generation == settings.generation)
+                .and_then(|u| u.frame);
+            *latest = Some(Update {
+                generation: settings.generation,
+                metadata: Some(metadata.clone()),
+                position,
+                frame: frame.or(pending),
+                ended,
+                error: None,
+            });
+            drop(latest);
+            thread::sleep(Duration::from_millis(5));
+        }
+        // Dropping both decoders kills and reaps them before the next seek/resize starts.
+    }
+}

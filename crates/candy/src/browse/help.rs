@@ -20,6 +20,21 @@ const BINDINGS: &[(&str, &str)] = &[
     ("r", "Refresh folder and retry previews"),
     ("Esc", "Return from viewer/grid, or quit list"),
     ("?", "Show or close keyboard help"),
+    #[cfg(feature = "media")]
+    (
+        "Enter on video/audio",
+        "Play with sound; Esc stops and returns",
+    ),
+    #[cfg(feature = "media")]
+    ("Space while playing", "Pause/resume; replay when finished"),
+    #[cfg(feature = "media")]
+    ("Left/h Right/l", "Seek 5 seconds while playing"),
+    #[cfg(feature = "media")]
+    ("m", "Mute/unmute while playing"),
+    #[cfg(feature = "media")]
+    ("Home / r", "Restart current media"),
+    #[cfg(feature = "media")]
+    ("Up/k Down/j", "Previous/next file while playing"),
     ("q / Ctrl-C", "Quit browser"),
 ];
 
@@ -27,8 +42,9 @@ fn lines(width: u16) -> Vec<Line<'static>> {
     let width = usize::from(width.max(1));
     let mut lines = Vec::new();
     for (keys, action) in BINDINGS {
-        if width >= 64 {
-            lines.push(Line::raw(format!("{keys:<22}{action}")));
+        let aligned = format!("{keys:<22}{action}");
+        if width >= 64 && aligned.len() <= width {
+            lines.push(Line::raw(aligned));
             continue;
         }
         let text = format!("{keys}: {action}");

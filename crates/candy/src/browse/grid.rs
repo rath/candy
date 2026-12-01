@@ -256,6 +256,8 @@ pub(super) fn draw(
             (_, Some(Thumb::Empty(Info::Folder { images: 0, .. }))) => {
                 note(frame, inner, "No images");
             }
+            #[cfg(feature = "media")]
+            (_, Some(Thumb::Empty(Info::Media(_)))) => note(frame, inner, "Audio"),
             (_, Some(Thumb::Failed(_))) => note(frame, inner, "Cannot preview"),
             (_, Some(thumb))
                 if thumb

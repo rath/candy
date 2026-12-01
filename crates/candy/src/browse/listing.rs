@@ -12,6 +12,40 @@ pub(super) enum Kind {
     Parent,
     Folder,
     Image,
+    Video,
+    Audio,
+}
+
+impl Kind {
+    pub fn is_file(self) -> bool {
+        matches!(self, Self::Image | Self::Video | Self::Audio)
+    }
+
+    pub fn is_media(self) -> bool {
+        matches!(self, Self::Video | Self::Audio)
+    }
+}
+
+pub(super) fn media_kind(path: &Path) -> Option<Kind> {
+    Some(
+        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "mp4" | "m4v" | "mov" | "mkv" | "webm" | "avi" | "mpeg" | "mpg" | "ts" | "mts"
+            | "m2ts" | "ogv" => Kind::Video,
+            "mp3" | "m4a" | "m4b" | "aac" | "wav" | "aif" | "aiff" | "flac" | "ogg" | "oga"
+            | "opus" | "wma" | "ac3" => Kind::Audio,
+            _ => return None,
+        },
+    )
+}
+
+fn file_kind(path: &Path) -> Option<Kind> {
+    if is_image(path) {
+        Some(Kind::Image)
+    } else if cfg!(feature = "media") {
+        media_kind(path)
+    } else {
+        None
+    }
 }
 
 pub(super) struct Entry {
@@ -20,12 +54,12 @@ pub(super) struct Entry {
     pub kind: Kind,
 }
 
-/// One directory level: the parent link, then folders, then images.
+/// One directory level: the parent link, then folders, then supported files.
 pub(super) struct Listing {
     pub directory: PathBuf,
     pub entries: Vec<Entry>,
     pub longest_name: u16,
-    pub first_image: usize,
+    pub first_file: usize,
 }
 
 impl Listing {
@@ -35,7 +69,11 @@ impl Listing {
         let directory = if metadata.is_dir() {
             path
         } else {
-            ensure!(metadata.is_file(), "Choose an image file or directory");
+            ensure!(metadata.is_file(), "Choose a file or directory");
+            ensure!(
+                cfg!(feature = "media") || media_kind(path).is_none(),
+                "Media playback is not enabled; build the CLI with --features media and install FFmpeg"
+            );
             fs::File::open(path).with_context(context)?;
             path.parent()
                 .filter(|p| !p.as_os_str().is_empty())
@@ -56,11 +94,11 @@ impl Listing {
         } else {
             let name = path.file_name().context("Missing filename")?;
             ensure!(
-                visible_image(path),
-                "Image is not in the browser listing: {}",
+                visible_file(path),
+                "File is not in the browser listing: {}",
                 path.display()
             );
-            let images = listing.images();
+            let images = listing.files();
             let index = images
                 .iter()
                 .position(|entry| entry.path.file_name() == Some(name));
@@ -77,9 +115,9 @@ impl Listing {
                     })
                 })
                 .with_context(|| {
-                    format!("Image is not in the browser listing: {}", path.display())
+                    format!("File is not in the browser listing: {}", path.display())
                 })?;
-            listing.first_image + index
+            listing.first_file + index
         };
         Ok((listing, selected))
     }
@@ -126,15 +164,8 @@ impl Listing {
                         kind: Kind::Folder,
                     },
                 ));
-            } else if file && is_image(&path) {
-                images.push((
-                    key,
-                    Entry {
-                        path,
-                        name,
-                        kind: Kind::Image,
-                    },
-                ));
+            } else if file && let Some(kind) = file_kind(&path) {
+                images.push((key, Entry { path, name, kind }));
             }
         }
         let mut entries = Vec::with_capacity(folders.len() + images.len() + 1);
@@ -151,9 +182,9 @@ impl Listing {
             });
             entries.extend(group.into_iter().map(|(_, entry)| entry));
         }
-        let first_image = entries
+        let first_file = entries
             .iter()
-            .position(|entry| entry.kind == Kind::Image)
+            .position(|entry| entry.kind.is_file())
             .unwrap_or(entries.len());
         let longest_name = entries
             .iter()
@@ -164,16 +195,16 @@ impl Listing {
             directory: directory.to_owned(),
             entries,
             longest_name,
-            first_image,
+            first_file,
         })
     }
 
-    pub fn images(&self) -> &[Entry] {
-        &self.entries[self.first_image..]
+    pub fn files(&self) -> &[Entry] {
+        &self.entries[self.first_file..]
     }
 
     pub fn folders(&self) -> usize {
-        self.entries[..self.first_image]
+        self.entries[..self.first_file]
             .iter()
             .filter(|entry| entry.kind == Kind::Folder)
             .count()
@@ -181,8 +212,8 @@ impl Listing {
 
     /// The first image, else the first folder, else the parent link.
     pub fn initial(&self) -> usize {
-        if self.first_image < self.entries.len() {
-            return self.first_image;
+        if self.first_file < self.entries.len() {
+            return self.first_file;
         }
         self.entries
             .iter()
@@ -197,10 +228,10 @@ fn is_image(path: &Path) -> bool {
         .is_some_and(candy_macos::is_image_extension)
 }
 
-fn visible_image(path: &Path) -> bool {
+fn visible_file(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|name| !name.as_encoded_bytes().starts_with(b"."))
-        && is_image(path)
+        && file_kind(path).is_some()
 }
 
 // Filenames and diagnostics are terminal text. Preserve the original path for I/O.
@@ -247,6 +278,31 @@ fn natural_cmp(mut left: &[u8], mut right: &[u8]) -> Ordering {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn media_files_are_opt_in_and_can_be_selected_by_path() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in [
+            "clip10.mp4",
+            "clip2.MOV",
+            "sound.mp3",
+            "image.png",
+            ".hidden.mp4",
+        ] {
+            fs::write(temp.path().join(name), []).unwrap();
+        }
+        let listing = Listing::scan(temp.path()).unwrap();
+        let names: Vec<_> = listing.files().iter().map(|e| e.name.as_str()).collect();
+        if cfg!(feature = "media") {
+            assert_eq!(names, ["clip2.MOV", "clip10.mp4", "image.png", "sound.mp3"]);
+            let (listing, selected) = Listing::open(&temp.path().join("sound.mp3")).unwrap();
+            assert_eq!(listing.entries[selected].kind, Kind::Audio);
+        } else {
+            assert_eq!(names, ["image.png"]);
+            let error = Listing::open(&temp.path().join("sound.mp3")).err().unwrap();
+            assert!(error.to_string().contains("--features media"));
+        }
+    }
 
     #[test]
     fn scans_visible_image_files_and_selects_the_named_alias() {
@@ -297,8 +353,8 @@ mod tests {
             listing.entries[0].path,
             dir.canonicalize().unwrap().parent().unwrap()
         );
-        assert_eq!(listing.first_image, 4);
-        assert_eq!((listing.images().len(), listing.folders()), (6, 3));
+        assert_eq!(listing.first_file, 4);
+        assert_eq!((listing.files().len(), listing.folders()), (6, 3));
         assert_eq!(
             listing.entries[selected].path.file_name().unwrap(),
             "alias.jpg"
