@@ -196,8 +196,10 @@ candy browse recording.m4a
 
 This build also lists common video and audio files, such as MP4, MOV, MKV,
 WebM, MP3, M4A, WAV, FLAC and Opus. A video has a still preview; an audio file
-shows its duration and an Audio label. Selecting a file is silent. Press Enter
-to play it in the terminal with sound through the Mac's default audio output.
+shows its duration and an Audio label. Selecting a file in the directory list
+is silent; press Enter to play it with sound through the Mac's default audio
+output. Passing a video or audio file directly to `candy browse` starts playback
+immediately. Esc stops playback and returns to that file's directory list.
 
 | Key during playback | Action |
 | --- | --- |

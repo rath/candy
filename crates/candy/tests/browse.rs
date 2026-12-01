@@ -281,60 +281,70 @@ fn ffmpeg_video_plays_seeks_and_returns_from_local_tmux_with_cleanup() {
     std::fs::set_permissions(&tmux, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut paths = vec![temp.path().to_owned()];
     paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
-    let mut command = Command::new(env!("CARGO_BIN_EXE_candy"));
-    command
-        .args(["browse", "--display", "kitty"])
-        .arg(&movie)
-        .env("TMUX", "test")
-        .env("TMPDIR", temp.path())
-        .env("PATH", std::env::join_paths(paths).unwrap());
-    for name in ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"] {
-        command.env_remove(name);
+    for direct_file in [false, true] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_candy"));
+        command
+            .args(["browse", "--display", "kitty"])
+            .arg(if direct_file {
+                movie.as_path()
+            } else {
+                temp.path()
+            })
+            .env("TMUX", "test")
+            .env("TMPDIR", temp.path())
+            .env("PATH", std::env::join_paths(&paths).unwrap());
+        for name in ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"] {
+            command.env_remove(name);
+        }
+        let mut files = HashSet::new();
+        let mut step = usize::from(direct_file);
+        // Direct files must produce a playing frame without any initial input.
+        // Directories first show a silent poster, then play on Enter.
+        let first_playing_frame = if direct_file { 1 } else { 2 };
+        let output = common::run(command, None, None, |bytes, master| {
+            let text = String::from_utf8_lossy(bytes);
+            for chunk in text.split(",t=t;").skip(1) {
+                let Some((name, _)) = chunk.split_once('\x1b') else {
+                    continue;
+                };
+                let path =
+                    PathBuf::from(String::from_utf8(STANDARD.decode(name).unwrap()).unwrap());
+                assert!(path.starts_with(temp.path()));
+                if files.insert(path.clone()) {
+                    // Emulate a Kitty terminal reading and unlinking its handoff file.
+                    let data = std::fs::read(&path).unwrap();
+                    assert!(!data.is_empty());
+                    std::fs::remove_file(path).unwrap();
+                }
+            }
+            match step {
+                0 if text.contains('\u{10eeee}') => {
+                    master.write_all(b"\r").unwrap();
+                    step = 1;
+                }
+                1 if files.len() >= first_playing_frame => {
+                    master.write_all(b" l").unwrap();
+                    step = 2;
+                }
+                2 if files.len() > first_playing_frame => {
+                    master.write_all(b"\x1b").unwrap();
+                    step = 3;
+                }
+                3 if files.len() > first_playing_frame + 1 => {
+                    master.write_all(b"q").unwrap();
+                    step = 4;
+                }
+                _ => {}
+            }
+        });
+        assert_eq!(step, 4, "{}", String::from_utf8_lossy(&output.stdout));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains("f=24") && text.contains("\x1b[?1049l"));
+        assert!(files.iter().all(|path| !path.exists()));
     }
-    let mut files = HashSet::new();
-    let mut step = 0;
-    let output = common::run(command, None, None, |bytes, master| {
-        let text = String::from_utf8_lossy(bytes);
-        for chunk in text.split(",t=t;").skip(1) {
-            let Some((name, _)) = chunk.split_once('\x1b') else {
-                continue;
-            };
-            let path = PathBuf::from(String::from_utf8(STANDARD.decode(name).unwrap()).unwrap());
-            assert!(path.starts_with(temp.path()));
-            if files.insert(path.clone()) {
-                // Emulate a Kitty terminal reading and unlinking its handoff file.
-                let data = std::fs::read(&path).unwrap();
-                assert!(!data.is_empty());
-                std::fs::remove_file(path).unwrap();
-            }
-        }
-        match step {
-            0 if text.contains('\u{10eeee}') => {
-                master.write_all(b"\r").unwrap();
-                step = 1;
-            }
-            1 if files.len() >= 2 => {
-                master.write_all(b" l").unwrap();
-                step = 2;
-            }
-            2 if files.len() >= 3 => {
-                master.write_all(b"\x1b").unwrap();
-                step = 3;
-            }
-            3 if files.len() >= 4 => {
-                master.write_all(b"q").unwrap();
-                step = 4;
-            }
-            _ => {}
-        }
-    });
-    assert_eq!(step, 4, "{}", String::from_utf8_lossy(&output.stdout));
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.contains("f=24") && text.contains("\x1b[?1049l"));
-    assert!(files.iter().all(|path| !path.exists()));
 }

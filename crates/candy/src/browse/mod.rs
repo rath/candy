@@ -522,6 +522,11 @@ pub(crate) fn run(path: &Path, display: Display) -> Result<()> {
         "The browser runs in the terminal; use `candy edit <file>` for the editor"
     );
     let (listing, selected) = Listing::open(path)?;
+    let autoplay = path.is_file()
+        && listing
+            .entries
+            .get(selected)
+            .is_some_and(|entry| entry.kind.is_media());
     ensure!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "The browser needs an interactive terminal"
@@ -542,6 +547,9 @@ pub(crate) fn run(path: &Path, display: Display) -> Result<()> {
     let mut app = App::new(listing, selected);
     let mut request = None;
     update(&mut app, Action::Resize(session.screen()?), &mut request);
+    if autoplay {
+        update(&mut app, Action::Activate, &mut request);
+    }
     loop {
         #[cfg(feature = "media")]
         session.playback(&mut app);

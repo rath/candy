@@ -34,7 +34,7 @@ pub enum Action {
     #[cfg_attr(
         feature = "media",
         command(
-            about = "Browse images, videos and audio in a directory, starting at PATH if it names a file."
+            about = "Browse images, videos and audio in a directory. A video or audio file starts playing immediately."
         )
     )]
     Browse {

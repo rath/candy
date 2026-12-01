@@ -7,6 +7,8 @@ the Swift editor. Installing FFmpeg is separate from compiling Candy.
 
 ## Playback
 
+- A directory opens for silent browsing. A video or audio file argument starts
+  playback immediately; Esc returns to the directory with that file selected.
 - FFprobe reads bounded metadata in a worker. Attached pictures are excluded
   from video selection; audio-only files can still contain album art.
 - FFmpeg applies rotation, normalizes video to 12 fps, and emits fitted RGB24
