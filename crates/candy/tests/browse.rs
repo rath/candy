@@ -264,7 +264,7 @@ fn ffmpeg_video_plays_seeks_and_returns_from_local_tmux_with_cleanup() {
             "-f",
             "lavfi",
             "-i",
-            "testsrc2=size=96x64:rate=12:duration=8",
+            "testsrc2=size=1600x1200:rate=30:duration=8",
             "-c:v",
             "mpeg4",
         ])
@@ -298,6 +298,7 @@ fn ffmpeg_video_plays_seeks_and_returns_from_local_tmux_with_cleanup() {
         }
         let mut files = HashSet::new();
         let mut saw_fitted_playback = false;
+        let mut saw_thumbnail = false;
         let mut step = usize::from(direct_file);
         // Direct files must produce a playing frame without any initial input.
         // Directories first show a silent poster, then play on Enter.
@@ -317,7 +318,6 @@ fn ffmpeg_video_plays_seeks_and_returns_from_local_tmux_with_cleanup() {
                 if files.insert(path.clone()) {
                     // Emulate a Kitty terminal reading and unlinking its handoff file.
                     let data = std::fs::read(&path).unwrap();
-                    assert_eq!(data.len(), 96 * 64 * 3);
                     let field = |key: &str| {
                         control
                             .split(',')
@@ -325,10 +325,18 @@ fn ffmpeg_video_plays_seeks_and_returns_from_local_tmux_with_cleanup() {
                             .find(|(k, _)| *k == key)
                             .map(|(_, v)| v.parse::<u32>().unwrap())
                     };
-                    // A 96×64 frame fills the 640×416 playback box at 624×416.
-                    // Only its placement grows; the raw RGB payload stays small.
-                    assert_eq!((field("s"), field("v")), (Some(96), Some(64)));
-                    saw_fitted_playback |= (field("c"), field("r")) == (Some(78), Some(26));
+                    let (width, height) = (field("s").unwrap(), field("v").unwrap());
+                    assert_eq!(data.len(), width as usize * height as usize * 3);
+                    match (width, height) {
+                        (1600, 1200) => {
+                            // Original pixels fit the 640×416 playback box at
+                            // 555×416. Only Kitty's display placement is reduced.
+                            assert_eq!((field("c"), field("r")), (Some(70), Some(26)));
+                            saw_fitted_playback = true;
+                        }
+                        (448, 336) => saw_thumbnail = true,
+                        dimensions => panic!("unexpected video dimensions: {dimensions:?}"),
+                    }
                     std::fs::remove_file(path).unwrap();
                 }
             }
@@ -363,6 +371,10 @@ fn ffmpeg_video_plays_seeks_and_returns_from_local_tmux_with_cleanup() {
         assert!(
             saw_fitted_playback,
             "playback never filled the terminal area"
+        );
+        assert!(
+            saw_thumbnail,
+            "the directory never showed a reduced preview"
         );
         assert!(files.iter().all(|path| !path.exists()));
     }

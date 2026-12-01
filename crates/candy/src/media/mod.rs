@@ -123,14 +123,13 @@ pub(crate) fn probe(path: &Path, cancel: &AtomicBool) -> Result<Metadata> {
     metadata(&serde_json::from_slice(&bytes).context("Cannot read FFprobe metadata")?)
 }
 
-pub(crate) fn video_size(video: &Video, size: (u32, u32)) -> (u32, u32) {
+fn thumbnail_size(video: &Video, size: (u32, u32)) -> (u32, u32) {
     let width = size.0.clamp(1, 854).min(video.width);
     let height = size.1.clamp(1, 480).min(video.height);
     display_size(video, (width, height))
 }
 
-/// Fits the visible image independently of the decoder's resolution limit.
-/// Kitty scales the bounded RGB frame into this area on the terminal.
+/// Fits the visible image without changing the source pixels sent to Kitty.
 pub(crate) fn display_size(video: &Video, (width, height): (u32, u32)) -> (u32, u32) {
     if width == 0 || height == 0 {
         return (0, 0);
@@ -167,8 +166,21 @@ fn decoder(path: &Path, position: f64) -> Command {
     command
 }
 
-fn video_decoder(path: &Path, video: &Video, size: (u32, u32), position: f64) -> Command {
+fn video_decoder(
+    path: &Path,
+    video: &Video,
+    position: f64,
+    thumbnail: Option<(u32, u32)>,
+) -> Command {
     let mut command = decoder(path, position);
+    let mut filter = format!("fps={FPS}:start_time=0");
+    // Only directory previews resize pixels. Playback keeps the rotated source
+    // dimensions; Kitty handles fitting those pixels to the terminal's cells.
+    if let Some((width, height)) = thumbnail {
+        filter.push_str(&format!(
+            ",scale={width}:{height}:flags=fast_bilinear,setsar=1"
+        ));
+    }
     command.args([
         "-map",
         &format!("0:{}", video.index),
@@ -176,10 +188,7 @@ fn video_decoder(path: &Path, video: &Video, size: (u32, u32), position: f64) ->
         "-sn",
         "-dn",
         "-vf",
-        &format!(
-            "fps={FPS}:start_time=0,scale={}:{}:flags=fast_bilinear,setsar=1",
-            size.0, size.1
-        ),
+        &filter,
         "-pix_fmt",
         "rgb24",
         "-f",
@@ -198,10 +207,14 @@ pub(crate) fn preview(
         .video
         .as_ref()
         .map(|video| -> Result<Frame> {
-            let (width, height) = video_size(video, size);
+            let (width, height) = thumbnail_size(video, size);
             let bytes = process::checked_frame_size(width, height)?;
             let rgb = capture(
-                video_decoder(path, video, (width, height), 0.0).args(["-frames:v", "1", "pipe:1"]),
+                video_decoder(path, video, 0.0, Some((width, height))).args([
+                    "-frames:v",
+                    "1",
+                    "pipe:1",
+                ]),
                 bytes,
                 cancel,
             )?;
@@ -235,20 +248,20 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn video_display_fits_large_and_small_viewports_with_bounded_decoding() {
+    fn video_display_fits_the_viewport_and_thumbnails_stay_small() {
         let landscape = Video {
             index: 0,
             width: 1600,
             height: 1200,
             aspect: 4.0 / 3.0,
         };
-        assert_eq!(video_size(&landscape, (1600, 1200)), (640, 480));
+        assert_eq!(thumbnail_size(&landscape, (1600, 1200)), (640, 480));
         assert_eq!(display_size(&landscape, (1600, 1200)), (1600, 1200));
         assert_eq!(display_size(&landscape, (3200, 2400)), (3200, 2400));
-        assert_eq!(video_size(&landscape, (3200, 2400)), (640, 480));
+        assert_eq!(thumbnail_size(&landscape, (3200, 2400)), (640, 480));
         assert_eq!(display_size(&landscape, (1600, 900)), (1200, 900));
         assert_eq!(display_size(&landscape, (320, 400)), (320, 240));
-        assert_eq!(video_size(&landscape, (320, 400)), (320, 240));
+        assert_eq!(thumbnail_size(&landscape, (320, 400)), (320, 240));
         let portrait = Video {
             width: 1200,
             height: 1600,
@@ -272,7 +285,7 @@ mod tests {
         assert_eq!(m.duration, Some(23.5));
         let video = m.video.unwrap();
         assert_eq!(video.index, 2);
-        assert_eq!(video_size(&video, (1200, 900)), (240, 480));
+        assert_eq!(thumbnail_size(&video, (1200, 900)), (240, 480));
     }
 
     #[test]

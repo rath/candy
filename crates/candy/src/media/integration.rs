@@ -40,7 +40,6 @@ fn settings() -> Settings {
     Settings {
         generation: 1,
         position: 0.0,
-        size: (96, 64),
         paused: true,
         muted: true,
     }
@@ -86,6 +85,11 @@ fn ffmpeg_reads_rotated_video_and_audio_without_cover_art() {
     let frame = frame.unwrap();
     assert_eq!((frame.width, frame.height), (32, 48));
     assert_eq!(frame.rgb.len(), 32 * 48 * 3);
+    let player = Player::start(rotated, settings()).unwrap();
+    let frame = next(&player, |u| u.frame.is_some()).frame.unwrap();
+    assert_eq!((frame.width, frame.height), (64, 96));
+    assert_eq!(frame.rgb.len(), 64 * 96 * 3);
+    drop(player);
     let audio = temp.path().join("audio.wav");
     ffmpeg(
         &["-f", "lavfi", "-i", "sine=frequency=440:duration=0.25"],
@@ -98,7 +102,51 @@ fn ffmpeg_reads_rotated_video_and_audio_without_cover_art() {
 
 #[test]
 #[ignore = "requires ffmpeg and ffprobe on PATH"]
-fn ffmpeg_player_seeks_resizes_pauses_and_exits_without_waiting_for_eof() {
+fn ffmpeg_playback_keeps_original_resolution_and_pixels() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source.mp4");
+    ffmpeg(
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=1600x1200:rate=30:duration=1",
+            "-c:v",
+            "mpeg4",
+        ],
+        &source,
+    );
+    // Compare real pixels against an independent decode with only FPS changed.
+    // Checking dimensions alone would miss a downscale followed by an upscale.
+    let expected = temp.path().join("first-frame.rgb");
+    ffmpeg(
+        &[
+            "-i",
+            source.to_str().unwrap(),
+            "-vf",
+            "fps=12:start_time=0",
+            "-frames:v",
+            "1",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+        ],
+        &expected,
+    );
+    let player = Player::start(source, settings()).unwrap();
+    let frame = next(&player, |u| u.frame.is_some()).frame.unwrap();
+    assert_eq!((frame.width, frame.height), (1600, 1200));
+    assert_eq!(frame.rgb.len(), 1600 * 1200 * 3);
+    assert!(
+        frame.rgb == std::fs::read(expected).unwrap(),
+        "playback changed the source pixels"
+    );
+}
+
+#[test]
+#[ignore = "requires ffmpeg and ffprobe on PATH"]
+fn ffmpeg_player_seeks_pauses_and_exits_without_waiting_for_eof() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("source.mp4");
     movie(&source);
@@ -107,14 +155,13 @@ fn ffmpeg_player_seeks_resizes_pauses_and_exits_without_waiting_for_eof() {
     next(&player, |u| u.frame.is_some());
     want.generation += 1;
     want.position = 1.0;
-    want.size = (40, 40);
     player.configure(want);
     let update = next(&player, |u| {
         u.generation == want.generation && u.frame.is_some()
     });
     assert_eq!(update.position, 1.0);
     let frame = update.frame.unwrap();
-    assert_eq!((frame.width, frame.height), (40, 27));
+    assert_eq!((frame.width, frame.height), (96, 64));
     want.paused = false;
     player.configure(want);
     next(&player, |u| u.position > 1.2);

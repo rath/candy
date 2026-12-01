@@ -11,12 +11,15 @@ the Swift editor. Installing FFmpeg is separate from compiling Candy.
   playback immediately; Esc returns to the directory with that file selected.
 - FFprobe reads bounded metadata in a worker. Attached pictures are excluded
   from video selection; audio-only files can still contain album art.
-- FFmpeg applies rotation, normalizes video to 12 fps, and emits fitted RGB24
-  frames, no larger than 854 × 480. Sample aspect ratio affects preview sizing.
+- FFmpeg applies rotation, normalizes video to 12 fps, and emits RGB24 frames
+  at the original pixel dimensions. Only directory thumbnails are reduced to
+  at most 854 × 480. Frame allocations use the shared limit of `64 × 1024 × 1024`
+  pixels; larger frames report an error instead of being scaled down.
 - During playback, Kitty scales these frames to the available terminal area
-  while preserving the display aspect ratio. Payload dimensions (`s`/`v`) and
-  placement cells (`c`/`r`) are independent; the decoder cap does not limit the
-  visible size. The title, filename, playback status and controls keep their rows.
+  while preserving the display aspect ratio, including sample aspect ratio.
+  Payload dimensions (`s`/`v`) stay at source resolution independently of the
+  placement cells (`c`/`r`). The title, filename, playback status and controls
+  keep their rows.
 - A second FFmpeg process emits PCM float samples at the output device's sample
   rate and channel count. CPAL supplies CoreAudio output, not codecs.
 - The audio callback consumes a bounded half-second queue and advances the
@@ -55,7 +58,9 @@ cargo test --locked -p candy --features media audio_device_ -- --ignored
 ```
 
 The automated terminal test drives a controlling PTY, emulates the Kitty file
-handoff, and checks playback, paused seeking, returning to the list and cleanup.
+handoff, and checks original-resolution payloads, fitted placement, paused
+seeking, returning to the list and cleanup. Decoder tests compare playback
+pixels with an independent decode and check rotated dimensions.
 It does not establish visual correctness in a real Ghostty/kitty window. For a
 manual check, run an isolated tmux server with the user's configuration, attach
 it in Ghostty or kitty, then play a local clip with sound. Check pause, seek,

@@ -25,7 +25,7 @@ while the browser keeps its place.
 An optional CLI-only `media` build extends the same browser to video and audio
 files. Enter starts playback with sound, with pause, seek and mute controls;
 passing a media file directly starts playback immediately. Leaving the viewer
-stops playback. Low-resolution, low-frame-rate video is for
+stops playback. Video keeps its original resolution at a reduced frame rate for
 quick inspection in the terminal. It uses an external FFmpeg installation and
 the Mac's audio output; the default build and native editor remain image-only.
 

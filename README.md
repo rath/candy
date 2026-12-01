@@ -214,11 +214,12 @@ immediately. Esc stops playback and returns to that file's directory list.
 | `q`, Ctrl-C | Stop and quit |
 
 Video fills the available playback area while preserving its aspect ratio.
-Decoded frames stay capped at 854 × 480 pixels and 12 fps; the terminal scales
-them for display, so larger windows do not need larger frame transfers. Sound
-drives the playback clock; slow terminal rendering drops frames without interrupting
-audio. Resizing preserves position and pause state, restarting the decoders
-at that position. Both media files and images stay read-only.
+Playback keeps the original pixel dimensions after rotation and outputs 12 fps;
+the terminal fits those pixels to the available space. Only directory thumbnails
+are reduced, to at most 854 × 480 pixels. Sound drives the playback clock; slow
+terminal rendering drops frames without interrupting audio. Resizing preserves
+position and pause state, restarting the decoders at that position. Both media
+files and images stay read-only.
 
 The default CLI, app bundle and GUI have no media playback dependency. The
 feature adds only PCM audio output through CPAL; codec libraries are not linked

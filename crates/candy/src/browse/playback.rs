@@ -47,10 +47,10 @@ impl Session {
             return;
         }
         let path = app.listing.entries[app.selected].path.clone();
+        let size = pixel_box(app.screen);
         let settings = Settings {
             generation: app.generation,
             position: state.seek,
-            size: pixel_box(app.screen),
             paused: state.paused,
             muted: state.muted,
         };
@@ -70,8 +70,8 @@ impl Session {
         // Keep an unsent frame while help is open, while paused, or while tmux
         // still owns the previous file. This also preserves a paused resize.
         let can_upload = app.help.is_none()
-            && settings.size.0 > 0
-            && settings.size.1 > 0
+            && size.0 > 0
+            && size.1 > 0
             && !self
                 .pending
                 .iter()
@@ -100,7 +100,7 @@ impl Session {
                 display_size: metadata
                     .video
                     .as_ref()
-                    .map(|video| media::display_size(video, settings.size)),
+                    .map(|video| media::display_size(video, size)),
                 width: frame.width,
                 height: frame.height,
                 info: Info::Media(metadata),
@@ -223,7 +223,6 @@ mod tests {
         };
         let display = media::display_size(&video, pixel_box(app.screen));
         assert_eq!(display, (1600, 1200));
-        assert_eq!(media::video_size(&video, pixel_box(app.screen)), (640, 480));
         let (columns, rows) = view::span(display.0, display.1, app.screen.cell);
         assert_eq!((columns, rows), (160, 60));
         app.playback.as_mut().unwrap().metadata = Some(Metadata {

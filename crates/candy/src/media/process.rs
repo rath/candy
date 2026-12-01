@@ -1,5 +1,5 @@
 //! Owned, cancellable FFmpeg children. Neither their output nor diagnostics use the tty.
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use std::{
     io::{self, Read},
     os::{fd::AsRawFd, unix::process::CommandExt},
@@ -138,15 +138,23 @@ pub(super) fn capture(command: &mut Command, limit: usize, cancel: &AtomicBool) 
 }
 
 pub(super) fn checked_frame_size(width: u32, height: u32) -> Result<usize> {
-    if width == 0 || height == 0 || width > 854 || height > 480 {
-        bail!("Invalid media preview dimensions: {width} × {height}");
-    }
-    Ok(width as usize * height as usize * 3)
+    candy_core::validate_dimensions(width, height).context("Invalid video frame dimensions")?;
+    usize::try_from(u64::from(width) * u64::from(height) * 3).context("Video frame is too large")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_frame_allocations_keep_the_shared_pixel_limit() {
+        assert_eq!(checked_frame_size(1600, 1200).unwrap(), 5_760_000);
+        assert_eq!(checked_frame_size(3840, 2160).unwrap(), 24_883_200);
+        assert!(checked_frame_size(0, 1200).is_err());
+        assert!(checked_frame_size(1600, 0).is_err());
+        assert!(checked_frame_size(10_000, 10_000).is_err());
+        assert!(checked_frame_size(u32::MAX, u32::MAX).is_err());
+    }
 
     #[test]
     fn capture_is_bounded_and_canceling_reaps_the_child() {

@@ -18,7 +18,6 @@ use std::{
 pub(crate) struct Settings {
     pub generation: u64,
     pub position: f64,
-    pub size: (u32, u32),
     pub paused: bool,
     pub muted: bool,
 }
@@ -117,10 +116,15 @@ struct Video {
 
 impl Video {
     fn start(path: &Path, video: &super::Video, settings: Settings) -> Result<Self> {
-        let (width, height) = super::video_size(video, settings.size);
-        let bytes = vec![0; super::process::checked_frame_size(width, height)?];
+        let (width, height) = (video.width, video.height);
+        let length = super::process::checked_frame_size(width, height)?;
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(length)
+            .context("Cannot allocate video frame buffer")?;
+        bytes.resize(length, 0);
         let process = Process::spawn(
-            super::video_decoder(path, video, (width, height), settings.position).arg("pipe:1"),
+            super::video_decoder(path, video, settings.position, None).arg("pipe:1"),
         )?;
         Ok(Self {
             process,
