@@ -76,7 +76,7 @@
           "description": "Mac用の無料ネイティブ画像エディタとCLI。蛍光ペン、モザイク、テキストモザイク、切り取り、スポイト、ターミナル画像閲覧までローカルで完結し、元の画像はそのまま残ります。",
           "inLanguage": "ja",
           "datePublished": "2026-10-13",
-          "dateModified": "2026-11-23",
+          "dateModified": "2026-12-01",
           "isPartOf": {
             "@id": "https://candy.told.me/#website"
           },
@@ -119,11 +119,11 @@
           "operatingSystem": "macOS 14.0 or later",
           "processorRequirements": "Apple Silicon (arm64)",
           "softwareRequirements": "macOS 14(Sonoma)以降、Apple Silicon搭載Mac",
-          "softwareVersion": "0.4.0",
+          "softwareVersion": "0.5.0",
           "datePublished": "2026-10-11",
-          "dateModified": "2026-11-23",
-          "releaseNotes": "https://github.com/rath/candy/releases/tag/v0.4.0",
-          "downloadUrl": "https://github.com/rath/candy/releases/download/v0.4.0/Candy-0.4.0-macos-arm64.zip",
+          "dateModified": "2026-12-01",
+          "releaseNotes": "https://github.com/rath/candy/releases/tag/v0.5.0",
+          "downloadUrl": "https://github.com/rath/candy/releases/download/v0.5.0/Candy-0.5.0-macos-arm64.zip",
           "installUrl": "https://candy.told.me/ja/#get",
           "sameAs": [
             "https://github.com/rath/candy"
@@ -171,7 +171,8 @@
             "最初の保存で別ファイルを作成し元のパスを保護する安全な保存",
             "JPEG・HEIC・AVIF・JPEG 2000の画質調整とWebPのロスレス・非可逆切り替え",
             "Ghostty・kitty・tmuxでのインライン画像表示とcandy browseターミナル画像ブラウザ",
-            "アプリと同じRustエンジンを使うCLIコマンド(inspect, crop, resize, rotate, mosaic, flatten, edit)"
+            "アプリと同じRustエンジンを使うCLIコマンド(inspect, crop, resize, rotate, mosaic, flatten, edit)",
+            "別途インストールしたFFmpegによるターミナルでの動画・音声再生"
           ],
           "offers": {
             "@type": "Offer",
@@ -275,7 +276,7 @@
               "name": "インライン表示やcandy browseはどのターミナルで使えますか？",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "自動のインライン表示とcandy browseはGhosttyとkittyで動作し、allow-passthroughを有効にしたtmuxの中でも使えます。非対応のターミナルでcandy <ファイル>を実行すると、自動でMacアプリが開きます。cat photo.png | candyのようなパイプ入力にも対応しています。"
+                "text": "自動のインライン表示とcandy browseはGhosttyとkittyで動作し、allow-passthroughを有効にしたtmuxの中でも使えます。非対応のターミナルでcandy <ファイル>を実行すると、自動でMacアプリが開きます。cat photo.png | candyのようなパイプ入力にも対応しています。 動画・音声の再生は通常のCLIに含まれており、FFmpegを別途インストールすると使えます。画像の閲覧にFFmpegは必要ありません。"
               }
             },
             {
@@ -327,14 +328,14 @@
             バグには蛍光ペン、メールアドレスにはモザイク、余計な部分は切り取り。スクリーンショットを送る前のあのひと手間が、Candyならすぐに終わります。
           </p>
           <div class="actions">
-            <a class="button" href="https://github.com/rath/candy/releases/download/v0.4.0/Candy-0.4.0-macos-arm64.zip"
+            <a class="button" href="https://github.com/rath/candy/releases/download/v0.5.0/Candy-0.5.0-macos-arm64.zip"
               >Mac版をダウンロード</a
             ><a class="text-link" href="#get">Homebrewでインストール</a>
           </div>
           <p class="requirement">macOS 14以降 · Apple Silicon</p>
           <p class="release-note">
-            <a href="https://github.com/rath/candy/releases/tag/v0.4.0">0.4.0の更新内容</a><br />
-            <code>candy browse</code>を追加。ターミナルでフォルダの画像を、リストやサムネールで見て回れます。
+            <a href="https://github.com/rath/candy/releases/tag/v0.5.0">0.5.0の更新内容</a><br />
+            FFmpegを使い、ターミナルで動画や音声も再生。ショートカットのヘルプ、プレビューの案内、狭いウインドウでの操作も改善しました。
           </p>
         </div>
         <figure class="hero-visual">
@@ -465,6 +466,7 @@
             </h3>
             <p>
               画像の入ったフォルダで実行すると、リストを上下に動かすたびに横に画像が表示されます。<kbd>Tab</kbd>でフォルダをサムネールのグリッドに切り替え、<kbd>Enter</kbd>でサブフォルダに入るか、選んだ画像を大きく表示します。直したいところが見つかったら、<kbd>e</kbd>でアプリに渡せます。Ghosttyとkittyで、tmuxの中でも動きます。
+              <kbd>?</kbd>でキーボードショートカットを確認できます。
             </p>
           </div>
           <figure class="browse-visual">
@@ -498,6 +500,21 @@
             </figcaption>
           </figure>
         </div>
+        <div id="media" class="wrap media-grid">
+          <div>
+            <h3>映像も音も、<br />同じターミナルで。</h3>
+            <p>FFmpegをインストールすると、<code>candy browse</code>で動画や音声ファイルも再生できます。通常のCLIに含まれる機能で、Ghosttyやkittyでtmuxを離れずに確認できます。ファイルを直接指定すると、Macの音声出力とともにすぐ再生が始まります。</p>
+            <p><kbd>Space</kbd>で一時停止、左右の矢印キーでシーク、<kbd>m</kbd>で消音。動画は元の解像度を保ち、ウインドウに合わせて表示します。<kbd>Esc</kbd>で再生を止めてフォルダに戻ります。</p>
+          </div>
+          <div>
+            <pre class="commands"><code><span class="comment"># FFmpegを一度インストール</span>
+<span class="prompt" aria-hidden="true">$ </span>brew install ffmpeg
+<span class="comment"># 動画や音声ファイルを再生</span>
+<span class="prompt" aria-hidden="true">$ </span>candy browse clip.mp4
+<span class="prompt" aria-hidden="true">$ </span>candy browse recording.m4a</code></pre>
+            <a class="text-link" href="https://github.com/rath/candy#video-and-audio-playback">再生方法とショートカット</a>
+          </div>
+        </div>
       </section>
       <section id="get" class="get" aria-labelledby="get-title">
         <div class="wrap get-grid">
@@ -508,7 +525,7 @@
             </p>
             <a
               class="text-link"
-              href="https://github.com/rath/candy/releases/download/v0.4.0/Candy-0.4.0-macos-arm64.zip"
+              href="https://github.com/rath/candy/releases/download/v0.5.0/Candy-0.5.0-macos-arm64.zip"
               >Mac版Candyをダウンロード</a
             >
           </div>
@@ -547,7 +564,8 @@
             </article>
             <article>
               <h3>インライン表示や<code>candy browse</code>はどのターミナルで使えますか？</h3>
-              <p>自動のインライン表示と<code>candy browse</code>はGhosttyとkittyで動作し、<code>allow-passthrough</code>を有効にしたtmuxの中でも使えます。非対応のターミナルで<code>candy &lt;ファイル&gt;</code>を実行すると、自動でMacアプリが開きます。<code>cat photo.png | candy</code>のようなパイプ入力にも対応しています。</p>
+              <p>自動のインライン表示と<code>candy browse</code>はGhosttyとkittyで動作し、<code>allow-passthrough</code>を有効にしたtmuxの中でも使えます。非対応のターミナルで<code>candy &lt;ファイル&gt;</code>を実行すると、自動でMacアプリが開きます。<code>cat photo.png | candy</code>のようなパイプ入力にも対応しています。 動画・音声の再生は通常のCLIに含まれており、FFmpegを別途インストールすると使えます。画像の閲覧にFFmpegは必要ありません。
+              </p>
             </article>
             <article>
               <h3>対応している画像形式や現在の制限はありますか？</h3>
@@ -566,6 +584,11 @@
           </div>
           <ol class="changelog">
             <li>
+              <a class="version" href="https://github.com/rath/candy/releases/tag/v0.5.0">0.5.0</a>
+              <time datetime="2026-12-01">2026年12月1日</time>
+              <p>FFmpegをインストールすると、<code>candy browse</code>でtmux内でも動画や音声を再生できます。ファイルの直接指定ですぐに再生でき、ショートカットのヘルプ、読み込みとエラーの案内、狭いウインドウでの操作やサムネールの読み込みも改善しました。</p>
+            </li>
+            <li>
               <a class="version" href="https://github.com/rath/candy/releases/tag/v0.4.0">0.4.0</a>
               <time datetime="2026-11-23">2026年11月23日</time>
               <p><code>candy browse</code>を追加。ターミナルでフォルダの画像を、リスト横のプレビューやサムネールのグリッドで見て回り、サブフォルダにも移動できます。<code>e</code>で選んだ画像をアプリで編集。カメラRAWファイルは元の解像度で開くようになりました。</p>
@@ -575,15 +598,15 @@
               <time datetime="2026-11-15">2026年11月15日</time>
               <p>ポインタの下のピクセルを拡大して表示するスポイトを追加。ピクセルを固定して矢印キーで動かし、元の解像度で読み取ったカラーを16進またはRGBでコピーできます。</p>
             </li>
-            <li>
-              <a class="version" href="https://github.com/rath/candy/releases/tag/v0.3.4">0.3.4</a>
-              <time datetime="2026-11-15">2026年11月15日</time>
-              <p>テキストモザイクを、選んだボックスだけにも、すべてにも適用できます。残ったボックスは確認を続けられ、キャンセルやEscは画像と取り消しの履歴を変えずにボックスだけを消します。</p>
-            </li>
           </ol>
           <details>
             <summary>以前のバージョン</summary>
             <ol class="changelog">
+              <li>
+                <a class="version" href="https://github.com/rath/candy/releases/tag/v0.3.4">0.3.4</a>
+                <time datetime="2026-11-15">2026年11月15日</time>
+                <p>テキストモザイクを、選んだボックスだけにも、すべてにも適用できます。残ったボックスは確認を続けられ、キャンセルやEscは画像と取り消しの履歴を変えずにボックスだけを消します。</p>
+              </li>
               <li>
                 <a class="version" href="https://github.com/rath/candy/releases/tag/v0.3.3">0.3.3</a>
                 <time datetime="2026-11-12">2026年11月12日</time>

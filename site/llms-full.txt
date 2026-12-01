@@ -7,8 +7,8 @@
 - Japanese URL: https://candy.told.me/ja/
 - Concise LLM index: https://candy.told.me/llms.txt
 - Source code: https://github.com/rath/candy
-- Latest release: v0.4.0 (2026-11-23)
-- Direct download (v0.4.0, Apple Silicon): https://github.com/rath/candy/releases/download/v0.4.0/Candy-0.4.0-macos-arm64.zip
+- Latest release: v0.5.0 (2026-12-01)
+- Direct download (v0.5.0, Apple Silicon): https://github.com/rath/candy/releases/download/v0.5.0/Candy-0.5.0-macos-arm64.zip
 - License: MIT (https://github.com/rath/candy/blob/main/LICENSE)
 - Author: Jang-Ho Hwang (황장호), https://xrath.com
 
@@ -36,7 +36,7 @@ brew update && brew upgrade --cask candy
 
 ### Direct ZIP Download
 
-Download `Candy-0.4.0-macos-arm64.zip` from https://github.com/rath/candy/releases/latest, unzip it, and drag `Candy.app` into `/Applications`. Public releases are signed with a Developer ID Application certificate and notarized by Apple. The CLI binary is bundled inside the app at `Candy.app/Contents/Helpers/candy` (separate from `Contents/MacOS/Candy` to avoid case-insensitive APFS name collisions).
+Download `Candy-0.5.0-macos-arm64.zip` from https://github.com/rath/candy/releases/latest, unzip it, and drag `Candy.app` into `/Applications`. Public releases are signed with a Developer ID Application certificate and notarized by Apple. The CLI binary is bundled inside the app at `Candy.app/Contents/Helpers/candy` (separate from `Contents/MacOS/Candy` to avoid case-insensitive APFS name collisions).
 
 ### Building from Source
 
@@ -109,7 +109,28 @@ candy browse ~/Pictures/photo42.heic   # Open directory with file preselected
 - Runs in **Ghostty** and **kitty**, both directly and inside **tmux** (requires `set -g allow-passthrough on` or `all`; uses Kitty Unicode placeholders and local temporary-file transport to prevent collisions with other panes).
 - Lists `../`, visible folders, and visible images/symlinks in natural numeric order.
 - Switch between live-preview list view and thumbnail grid with `Tab`.
-- Keys: `↑`/`↓`/`j`/`k` (move/row), `←`/`→`/`h`/`l`/`Space` (prev/next), `PgUp`/`PgDn`, `Home`/`g`/`End`/`G`, `Enter` (open folder or toggle large view), `Backspace` (parent folder), `Tab` (list/grid), `e` (open selected image in Candy.app while keeping your place), `r` (rescan/refresh), `Esc` (back/quit), `q`/`Ctrl-C` (quit).
+- Keys: `↑`/`↓`/`j`/`k` (move/row), `←`/`→`/`h`/`l`/`Space` (prev/next), `PgUp`/`PgDn`, `Home`/`g`/`End`/`G`, `Enter` (open folder or toggle large view), `Backspace` (parent folder), `Tab` (list/grid), `e` (open selected image in Candy.app while keeping your place), `r` (rescan/refresh), `?` (scrollable keyboard help), `Esc` (back/quit), `q`/`Ctrl-C` (quit).
+
+- Below 60 columns, the file list fills the width; Enter opens the viewer and Esc returns. Resizing preserves the selected file and view.
+- Slow previews show a loading label. Broken images and folder covers show errors with an `r` retry hint. Thumbnail requests remain consistent through rescans and resizing.
+
+### Video and Audio Playback
+
+The standard CLI, including the one shipped in the app and Homebrew cask, supports video and audio playback. Install FFmpeg separately; no custom Candy build is needed. Image browsing and editing work without FFmpeg:
+
+```sh
+brew install ffmpeg
+candy browse clip.mp4
+candy browse recording.m4a
+```
+
+- Ensure both `ffmpeg` and `ffprobe` are on PATH. Source builds can use `--no-default-features` for an image-only CLI without the audio dependency. FFmpeg is not bundled or linked into Candy.
+- A directory opens silently, with still video previews and an Audio label for audio-only files. Enter starts playback; passing a video or audio file directly starts immediately.
+- Video preserves its original pixel dimensions after rotation, targets 12 fps, and fits the terminal while preserving display aspect ratio. Only directory thumbnails are reduced (at most 854 × 480). Slow display drops old frames instead of queuing them.
+- Sound uses the Mac's default audio device and drives the playback clock. Playback stays inside Ghostty or kitty, including tmux with `allow-passthrough`. A supported terminal is required even for audio-only files. Over SSH, sound plays on the Mac running Candy.
+- Space pauses/resumes, Left/Right or `h`/`l` seek 5 seconds, `m` toggles mute, Home/`g` returns to the beginning, `r` restarts, and Up/Down or `k`/`j` selects the previous/next file. Esc/Enter stops playback and returns to browsing; `q`/Ctrl-C stops and quits.
+- Resizing preserves pause and position. Leaving playback stops decoders and cleans up temporary files. Missing FFmpeg reports installation guidance; `r` retries errors.
+- Format support follows the installed FFmpeg build. No network streams, playlists, subtitles, remote audio forwarding, or HDR tone mapping. The native Mac app remains an image editor.
 
 ### CLI Image Editing Commands
 
@@ -136,7 +157,7 @@ candy flatten logo.png --background '#ffffff' -o flat.jpg
 - **Open**: Anything macOS Image I/O decodes on the user's Mac — PNG, JPEG, WebP, HEIC/HEIF, AVIF, GIF, TIFF, BMP, JPEG 2000, PSD, TGA, ICO, ICNS, OpenEXR, Radiance HDR, PBM, full-resolution camera RAW and DNG (recognized by extension), and JPEG XL on macOS 26+ — plus SVG and SVGZ rasterized with bundled `resvg` (longer side at least 1024 px, system fonts loaded for text, embedded raster images inside SVGs skipped).
 - **Save**: PNG, JPEG, HEIC, WebP (lossless or lossy; encoder bundled), AVIF (requires macOS Image I/O AVIF encoder, verified on macOS 26), TIFF (LZW), GIF (256 colors), BMP, JPEG 2000, TGA.
 - **Color & metadata**: Edited as 8-bit sRGB RGBA. EXIF orientation is applied on load; source metadata, HDR data, and wide-gamut color profiles are not retained on export. JPEG flattens alpha onto white.
-- **Limits**: ~64 megapixels maximum image size; 512 MiB maximum encoded file or stdin input; 32 MiB maximum decoded XML for SVG/SVGZ; 16,383 px per side limit for lossy WebP; 4096 px per side display preview cap (all edits and exports operate on full-resolution pixels); first frame/image only.
+- **Limits**: ~64 megapixels maximum image size; 512 MiB maximum encoded file or stdin input; 32 MiB maximum decoded XML for SVG/SVGZ; 16,383 px per side limit for lossy WebP; 4096 px per side display preview cap (all edits and exports operate on full-resolution pixels); image previews and edits use the first frame/image only; video and audio playback is separate.
 
 ## Architecture
 
@@ -161,13 +182,14 @@ Not by default. In the app, the first Save always asks for a new file and protec
 Public releases require Apple Silicon and macOS 14 (Sonoma) or later, and are signed with a Developer ID and notarized by Apple. The interface follows macOS in English, Korean, and Japanese. Windows, Linux, and iOS are not supported; Intel Macs can build from source with Rust and Xcode.
 
 ### Which terminals work with inline image previews and `candy browse`?
-Automatic inline display and `candy browse` work in Ghostty and kitty, both directly and inside tmux with `allow-passthrough` enabled. In unsupported terminals, `candy <file>` automatically falls back to opening the native Mac app. Piped input like `cat photo.png | candy` is also supported.
+Automatic inline display and `candy browse` work in Ghostty and kitty, both directly and inside tmux with `allow-passthrough` enabled. In unsupported terminals, `candy <file>` automatically falls back to opening the native Mac app. Piped input like `cat photo.png | candy` is also supported. Video and audio playback is included in the CLI and requires a separate FFmpeg installation. Image browsing works without FFmpeg.
 
 ### What are Candy's format support and current limits?
 Candy opens everything macOS Image I/O decodes (including PNG, JPEG, WebP, HEIC, AVIF, GIF, TIFF, BMP, PSD, and full-resolution camera RAW) plus SVG and SVGZ, and exports ten raster formats with quality controls. Images are edited as 8-bit sRGB up to about 64 megapixels (512 MiB input); Candy does not have layers, animation editing, or SVG export.
 
 ## Release History
 
+- **0.5.0** (2026-12-01): Video and audio playback included in the standard CLI with separate FFmpeg installation; direct-file autoplay, original-resolution video at 12 fps, pause, seek and mute. Added browser keyboard help, clear loading/error states, consistent thumbnails and narrow-window navigation.
 - **0.4.0** (2026-11-23): Added `candy browse` terminal directory browser (list preview, thumbnail grid, subfolder navigation, `e` to edit in Candy.app). Camera RAW files now open at full resolution.
 - **0.3.5** (2026-11-15): Added full-resolution Eyedropper tool with 11×11 magnifying loupe, pixel pinning, arrow-key nudging, and hex/RGB copy.
 - **0.3.4** (2026-11-15): Separated text mosaic apply-to-selected vs apply-to-all; canceling clears boxes without touching the image or undo history.
