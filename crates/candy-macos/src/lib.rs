@@ -302,10 +302,41 @@ fn decode_source(
     Ok(image.into_rgba8())
 }
 
+/// Image I/O can already supply tightly packed straight-alpha sRGB pixels,
+/// including for RGBA PNGs. Drawing these through an 8-bit premultiplied
+/// context would reduce an alpha-1 pixel to just two levels per channel.
+fn copy_straight_rgba(image: &CGImage, w: usize, h: usize) -> Option<RgbaImage> {
+    let image = Some(image);
+    let layout = CGImage::bitmap_info(image).bits();
+    let rgba = CGImageAlphaInfo::Last.0;
+    if ![rgba, rgba | CGImageByteOrderInfo::Order32Big.0].contains(&layout)
+        || CGImage::bits_per_component(image) != 8
+        || CGImage::bits_per_pixel(image) != 32
+        || CGImage::bytes_per_row(image) != w * 4
+        || !CGImage::decode(image).is_null()
+    {
+        return None;
+    }
+    let space = CGImage::color_space(image)?;
+    let name = CGColorSpace::name(Some(&space))?;
+    if &*name != unsafe { kCGColorSpaceSRGB } {
+        return None;
+    }
+    let provider = CGImage::data_provider(image)?;
+    let data = CGDataProvider::data(Some(&provider))?;
+    if data.len() != w * h * 4 {
+        return None;
+    }
+    RgbaImage::from_raw(w as u32, h as u32, data.to_vec())
+}
+
 fn straight_rgba(cg_image: &CGImage) -> Result<RgbaImage> {
     let w = CGImage::width(Some(cg_image));
     let h = CGImage::height(Some(cg_image));
     validate_dimensions(w.try_into()?, h.try_into()?)?;
+    if let Some(image) = copy_straight_rgba(cg_image, w, h) {
+        return Ok(image);
+    }
     let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))
         .context("Cannot create sRGB color space")?;
     let mut pixels = vec![0_u8; w * h * 4];
@@ -331,12 +362,15 @@ fn straight_rgba(cg_image: &CGImage) -> Result<RgbaImage> {
     );
     drop(context);
     for pixel in pixels.as_chunks_mut::<4>().0 {
-        for c in 0..3 {
-            pixel[c] = if pixel[3] == 0 {
-                0
-            } else {
-                (u32::from(pixel[c]) * 255 / u32::from(pixel[3])).min(255) as u8
-            };
+        let alpha = u32::from(pixel[3]);
+        if alpha == 255 {
+            continue;
+        }
+        for channel in &mut pixel[..3] {
+            *channel = (u32::from(*channel) * 255 + alpha / 2)
+                .checked_div(alpha)
+                .unwrap_or(0)
+                .min(255) as u8;
         }
     }
     RgbaImage::from_raw(w as u32, h as u32, pixels).context("Invalid decoded pixel buffer")
@@ -812,6 +846,24 @@ mod tests {
             assert!(actual.abs_diff(expected) <= 1, "{pixels:?}");
         }
         assert!(rgba_image(&RgbaImage::new(0, 1)).is_err());
+    }
+
+    #[test]
+    fn translucent_png_keeps_straight_channels() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("translucent.png");
+        let image = RgbaImage::from_fn(9, 3, |x, y| {
+            Rgba([
+                128,
+                64,
+                (y * 80 + 32) as u8,
+                [1, 2, 3, 4, 5, 127, 128, 129, 255][x as usize],
+            ])
+        });
+        candy_core::save_atomic(&image, &path, false).unwrap();
+        assert_eq!(straight_rgba(&rgba_image(&image).unwrap()).unwrap(), image);
+        assert_eq!(load(&path).unwrap(), image);
+        assert_eq!(inspect_with_pixels(&path).unwrap().pixels.unwrap(), image);
     }
 
     #[test]
