@@ -155,6 +155,25 @@ impl image::GenericImageView for ResizeSource<'_> {
     }
 }
 
+// Lanczos has negative weights, so a filtered edge can exceed full opacity.
+// imageops clamps the final channels independently. Leave room above 1/2 so
+// we can divide by the actual filtered alpha before clamping it to 8 bits.
+// Triangle previews have only positive weights and can keep the u16 buffer.
+struct LanczosSource<'a>(&'a ResizeSource<'a>);
+
+impl image::GenericImageView for LanczosSource<'_> {
+    type Pixel = Rgba<f32>;
+
+    fn dimensions(&self) -> (u32, u32) {
+        self.0.dimensions()
+    }
+
+    fn get_pixel(&self, x: u32, y: u32) -> Self::Pixel {
+        let pixel = self.0.get_pixel(x, y);
+        Rgba(pixel.0.map(|c| f32::from(c) / (2.0 * 255.0 * 255.0)))
+    }
+}
+
 fn resize_rgba(
     input: &RgbaImage,
     width: u32,
@@ -167,10 +186,27 @@ fn resize_rgba(
         return Ok(input.clone());
     }
     let source = ResizeSource::new(input, width, height);
-    if !source.transpose && input.pixels().all(|p| p[3] == 255) {
-        return Ok(imageops::resize(input, width, height, filter));
+    let first_alpha = input[(0, 0)][3];
+    if !source.transpose && input.pixels().all(|p| p[3] == first_alpha) {
+        return Ok(if first_alpha == 0 {
+            RgbaImage::new(width, height)
+        } else {
+            imageops::resize(input, width, height, filter)
+        });
     }
     let (w, h) = source.axes(width, height);
+    if matches!(filter, imageops::FilterType::Lanczos3) {
+        let resized = imageops::resize(&LanczosSource(&source), w, h, filter);
+        return Ok(RgbaImage::from_fn(width, height, |x, y| {
+            let Rgba([r, g, b, a]) = resized[source.axes(x, y)];
+            let alpha = (a * 2.0 * 255.0).round() as u8;
+            if alpha == 0 {
+                return Rgba([0; 4]);
+            }
+            let straight = |c: f32| (c * 255.0 / a).round() as u8;
+            Rgba([straight(r), straight(g), straight(b), alpha])
+        }));
+    }
     let resized = imageops::resize(&source, w, h, filter);
     Ok(RgbaImage::from_fn(width, height, |x, y| {
         let Rgba([r, g, b, a]) = resized[source.axes(x, y)];
@@ -827,6 +863,27 @@ mod tests {
             .unwrap(),
             low_alpha
         );
+    }
+
+    #[test]
+    fn lanczos_keeps_the_foreground_color_at_transparent_edges() {
+        for color in [[128, 64, 32, 255], [255, 192, 85, 255], [127, 65, 33, 1]] {
+            let image = RgbaImage::from_fn(2, 2, |x, y| {
+                if x == 0 && y == 0 {
+                    Rgba(color)
+                } else {
+                    Rgba([210, 90, 170, 0])
+                }
+            });
+            for (width, height) in [(3, 2), (2, 3), (3, 3), (17, 19)] {
+                let resized = apply(&image, &Operation::Resize { width, height }).unwrap();
+                // The kernel can overshoot even when the source alpha is 1.
+                assert!(resized[(0, 0)][3] >= color[3]);
+                for p in resized.pixels().filter(|p| p[3] != 0) {
+                    assert_eq!(&p.0[..3], &color[..3], "{p:?}");
+                }
+            }
+        }
     }
 
     #[test]
