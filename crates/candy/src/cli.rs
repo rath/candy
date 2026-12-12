@@ -12,11 +12,12 @@ use std::{
     name = "candy",
     version,
     about = "A little image tool for your Mac",
-    subcommand_negates_reqs = true
+    args_conflicts_with_subcommands = true
 )]
 pub struct Cli {
     /// Image to display, directory to browse, or - for stdin. Omit to read piped input or open the editor.
     pub path: Option<PathBuf>,
+    /// Detect terminal support, force Kitty graphics, or open the editor.
     #[arg(long, value_enum, default_value = "auto")]
     pub display: Display,
     #[command(subcommand)]
@@ -38,8 +39,10 @@ pub enum Action {
         )
     )]
     Browse {
+        /// Folder to browse or file to select.
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// Detect terminal support or force Kitty graphics.
         #[arg(
             long,
             value_enum,
@@ -58,13 +61,15 @@ pub enum Action {
         #[arg(long)]
         json: bool,
     },
-    /// Resize; one dimension preserves the aspect ratio.
+    /// Resize an image. Set one dimension to preserve the aspect ratio.
     Resize {
         #[command(flatten)]
         files: Files,
-        #[arg(long, required_unless_present = "height")]
+        /// Output width in pixels.
+        #[arg(long, required_unless_present = "height", value_parser = clap::value_parser!(u32).range(1..))]
         width: Option<u32>,
-        #[arg(long)]
+        /// Output height in pixels.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
         height: Option<u32>,
     },
     /// Rotate by 90 degrees.
@@ -82,17 +87,26 @@ pub enum Action {
     Crop {
         #[command(flatten)]
         files: Files,
-        #[arg(long)]
+        /// Rectangle in pixels from the top left after EXIF rotation.
+        #[arg(long, value_name = "X,Y,WIDTH,HEIGHT")]
         rect: PixelRect,
     },
     /// Pixelate a rectangle or all detected text.
     Mosaic {
         #[command(flatten)]
         files: Files,
-        #[arg(long, required_unless_present = "text", conflicts_with = "text")]
+        /// Rectangle in pixels from the top left after EXIF rotation.
+        #[arg(
+            long,
+            value_name = "X,Y,WIDTH,HEIGHT",
+            required_unless_present = "text",
+            conflicts_with = "text"
+        )]
         rect: Option<PixelRect>,
+        /// Detect text locally with Apple Vision. Check for missed text before sharing.
         #[arg(long)]
         text: bool,
+        /// Side length of each mosaic block in pixels (at least 2).
         #[arg(long, default_value_t = 12, value_parser = clap::value_parser!(u32).range(2..))]
         block_size: u32,
     },
@@ -100,6 +114,7 @@ pub enum Action {
     Flatten {
         #[command(flatten)]
         files: Files,
+        /// Background color as six hexadecimal digits, optionally prefixed with #.
         #[arg(long, default_value = "#ffffff", value_parser = candy_core::parse_background)]
         background: [u8; 3],
     },
@@ -122,10 +137,10 @@ pub struct Files {
     /// Replace an existing output file (never the input).
     #[arg(long, conflicts_with = "in_place")]
     pub force: bool,
-    /// Output quality (JPEG, lossy WebP, HEIC, AVIF or JPEG 2000).
+    /// Output quality from 1 to 100 for JPEG, lossy WebP, HEIC, AVIF or JPEG 2000.
     #[arg(long, value_parser = clap::value_parser!(u8).range(1..=100))]
     pub quality: Option<u8>,
-    /// WebP compression (default: lossless); --quality requires lossy.
+    /// WebP compression. Defaults to lossless. Use lossy to set --quality.
     #[arg(long, value_enum)]
     pub webp_mode: Option<WebpCompression>,
 }
@@ -316,6 +331,19 @@ fn edit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn display_arguments_cannot_be_ignored_by_an_edit() {
+        for args in [
+            &["candy", "a.png", "rotate", "b.png", "--cw", "-i"][..],
+            &["candy", "--display", "gui", "inspect", "b.png"],
+            &["candy", "a.png", "inspect", "b.png"],
+            &["candy", "resize", "a.png", "--width", "0", "-i"],
+            &["candy", "resize", "a.png", "--height", "0", "-i"],
+        ] {
+            assert!(Cli::try_parse_from(args).is_err(), "{args:?}");
+        }
+    }
+
     #[test]
     fn browser_has_its_own_display_option() {
         assert!(
