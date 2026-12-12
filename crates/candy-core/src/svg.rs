@@ -10,7 +10,7 @@ use crate::{
     input::{self, InputTooLarge},
     validate_dimensions,
 };
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, ensure};
 use image::RgbaImage;
 use resvg::{tiny_skia, usvg};
 use std::{
@@ -59,6 +59,28 @@ pub fn dimensions(bytes: &[u8], resources_dir: Option<&Path>) -> Result<(u32, u3
 pub fn render(bytes: &[u8], resources_dir: Option<&Path>) -> Result<RgbaImage> {
     let tree = parse(bytes, resources_dir)?;
     let (width, height) = raster_size(tree.size())?;
+    rasterize(&tree, width, height)
+}
+
+/// Rasterize directly at preview size and report the full editing dimensions
+/// from the same document, without allocating a full-resolution bitmap.
+pub fn render_preview(
+    bytes: &[u8],
+    resources_dir: Option<&Path>,
+    max_width: u32,
+    max_height: u32,
+) -> Result<(RgbaImage, (u32, u32))> {
+    ensure!(
+        max_width > 0 && max_height > 0,
+        "Preview bounds must be positive"
+    );
+    let tree = parse(bytes, resources_dir)?;
+    let (width, height) = raster_size(tree.size())?;
+    let (w, h) = crate::preview_dimensions(width, height, max_width, max_height);
+    Ok((rasterize(&tree, w, h)?, (width, height)))
+}
+
+fn rasterize(tree: &usvg::Tree, width: u32, height: u32) -> Result<RgbaImage> {
     let mut pixmap =
         tiny_skia::Pixmap::new(width, height).context("Cannot allocate the SVG raster")?;
     // Scale each axis onto the exact integer size so the drawing fills the
@@ -67,7 +89,7 @@ pub fn render(bytes: &[u8], resources_dir: Option<&Path>) -> Result<RgbaImage> {
         width as f32 / tree.size().width(),
         height as f32 / tree.size().height(),
     );
-    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    resvg::render(tree, transform, &mut pixmap.as_mut());
     RgbaImage::from_raw(width, height, pixmap.take_demultiplied())
         .context("Invalid SVG raster buffer")
 }

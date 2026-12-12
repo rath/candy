@@ -220,12 +220,9 @@ pub fn load_preview(path: &Path, max_width: u32, max_height: u32) -> Result<Imag
     );
     let bytes = read(path)?;
     let (pixels, metadata) = if candy_core::svg::is_svg(path, &bytes) {
-        let image = candy_core::svg::render(&bytes, path.parent())?;
-        let metadata = svg_metadata(image.width(), image.height());
-        (
-            candy_core::preview(&image, max_width, max_height)?,
-            metadata,
-        )
+        let (pixels, (width, height)) =
+            candy_core::svg::render_preview(&bytes, path.parent(), max_width, max_height)?;
+        (pixels, svg_metadata(width, height))
     } else {
         autoreleasepool(|_| -> Result<_> {
             let (source, uti, props) = open(&bytes, type_hint(path).as_deref())?;
@@ -251,8 +248,10 @@ pub fn load_preview(path: &Path, max_width: u32, max_height: u32) -> Result<Imag
             // Image I/O has already applied EXIF orientation to this thumbnail.
             let thumb = unsafe { source.thumbnail_at_index(0, Some(options.as_opaque())) }
                 .context("Image I/O could not decode the preview")?;
-            let pixels =
-                candy_core::resize_preview(&straight_rgba(&thumb)?, fit_width, fit_height)?;
+            let mut pixels = straight_rgba(&thumb)?;
+            if pixels.dimensions() != (fit_width, fit_height) {
+                pixels = candy_core::resize_preview(&pixels, fit_width, fit_height)?;
+            }
             Ok((pixels, metadata))
         })?
     };

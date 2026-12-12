@@ -360,6 +360,23 @@ fn preview_fits_oriented_pixels_and_reports_original_dimensions() {
 }
 
 #[test]
+fn svg_preview_fits_the_requested_box_and_keeps_full_dimensions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("large.svg");
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="4000" height="2000">
+      <rect width="2000" height="2000" fill="red"/>
+    </svg>"#;
+    std::fs::write(&path, svg).unwrap();
+    let preview = candy_macos::load_preview(&path, 120, 40).unwrap();
+    assert_eq!(preview.metadata.display_dimensions(), (4000, 2000));
+    assert_eq!(preview.metadata, candy_macos::inspect(&path).unwrap());
+    assert_eq!(preview.file_size, svg.len() as u64);
+    assert_eq!(preview.pixels.dimensions(), (80, 40));
+    assert_eq!(preview.pixels[(39, 20)], image::Rgba([255, 0, 0, 255]));
+    assert_eq!(preview.pixels[(40, 20)], image::Rgba([0; 4]));
+}
+
+#[test]
 fn preview_preserves_straight_alpha_and_rejects_oversized_sources() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("alpha.png");
