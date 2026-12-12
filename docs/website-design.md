@@ -76,7 +76,7 @@ components:
   build-block:
     backgroundColor: "{colors.paper}"
     rounded: "{rounded.build}"
-    padding: "24px"
+    padding: "14px 16px 14px 22px"
 ---
 
 # Design System: Candy website
@@ -122,7 +122,7 @@ Rounded corners identify the primary action, image, coral stage and build block.
 - **Language navigation:** visible English, Korean and Japanese links, each declaring its language. The current page is bold and marked with `aria-current="page"`.
 - **Editor demo:** a muted, looping, inline H.264 video per language (1280 × 1100, about 26 s, under 0.8 MB) of the real Candy window, in the light appearance and the page's language, editing three made-up screenshots in turn: a group chat, a spreadsheet and an order page. Each scene mosaics personal details and highlights the line that matters; the chat scene ends with the eyedropper reading an avatar's color. The loop opens and closes on the finished order page, which is also the poster, so the seam is invisible. Corners are clipped at 12 px to match the recorded window. A 34 px pause button beside each caption has a 44 px hit area. Both demos start only while visible and honor manual pauses. Without JavaScript or if a video fails, its poster or still remains visible. With reduced motion, a still of the finished order page replaces the video and the button. Asset provenance is recorded in `site/assets/credits.txt`.
 - **Social cards:** separate English, Korean and Japanese PNGs at 1200 × 630, rendered from `scripts/og/index.html`. Warm paper carries the mark and localized name, large localized headline, short product description and domain; an angled coral panel carries the language's finished order-page still, platform requirements and the download size, matching the hero. The system font stack, ink and accent colors extend the landing page. These static export layouts do not affect the responsive website.
-- **Terminal example:** selectable command text, with decorative shell prompts excluded from selection and the accessibility tree. The Homebrew install command remains plain text inside a white inset block.
+- **Terminal example:** selectable command text, with decorative shell prompts excluded from selection and the accessibility tree. The Homebrew command is selectable as one line in a white block. The Copy button appears where the browser supports writing to the clipboard. It announces success or selects the command and gives manual copy instructions when access is denied.
 - **Page structure:** one main heading, labeled sections, native links, header, main and footer landmarks. A localized skip link appears on keyboard focus. Links receive a 3px accent focus outline offset by 5px.
 
 ## Do's and Don'ts

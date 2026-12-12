@@ -64,3 +64,40 @@ function setupDemo(video) {
 }
 
 document.querySelectorAll("video.demo").forEach(setupDemo);
+
+function setupCopy(build) {
+  const code = build.querySelector("code");
+  const button = build.querySelector("button");
+  const status = build.querySelector('[role="status"]');
+  const label = button.textContent;
+  let reset;
+  button.hidden = false;
+  button.addEventListener("click", async () => {
+    clearTimeout(reset);
+    status.classList.remove("copy-error");
+    status.textContent = "";
+    button.textContent = label;
+    try {
+      await navigator.clipboard.writeText(code.textContent);
+      button.textContent = button.dataset.copied;
+      status.textContent = button.dataset.copied;
+      reset = setTimeout(() => {
+        button.textContent = label;
+        status.textContent = "";
+      }, 2200);
+    } catch {
+      // Clipboard access may be denied even in a secure context.
+      const range = document.createRange();
+      range.selectNodeContents(code);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      status.classList.add("copy-error");
+      status.textContent = button.dataset.failed;
+    }
+  });
+}
+
+if (navigator.clipboard?.writeText) {
+  document.querySelectorAll(".build").forEach(setupCopy);
+}

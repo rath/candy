@@ -8,7 +8,10 @@ request is required. The shared `assets/site.js` adds pause buttons and plays
 each recording when at least a quarter is visible in the active tab. A manual
 pause persists across scrolling and tab switches. With reduced motion or
 without JavaScript, both demos stay on their still images. Localize the videos'
-`data-play` and `data-pause` attributes in each page. Update
+`data-play` and `data-pause` attributes in each page. The installation section uses the
+same script for one-click copy when the Clipboard API is available. Keep
+the button text, `data-copied` and `data-failed` localized, and leave the
+command selectable without a script. Update
 all three pages when changing product copy.
 
 Preview locally:

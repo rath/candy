@@ -518,22 +518,59 @@ h3 {
   margin: 0 0 20px;
 }
 .build {
-  background: white;
-  padding: 24px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  background: var(--paper);
+  padding: 14px 16px 14px 22px;
   border-radius: 12px;
 }
-.build pre {
-  margin: 0;
-  overflow: auto;
-  font-size: 13px;
-  line-height: 1.9;
-  white-space: pre;
+.build code {
+  flex: 1 1 20ch;
+  font-size: 14px;
+  line-height: 1.65;
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  overflow-wrap: anywhere;
+  user-select: all;
 }
-.build-note {
-  font-size: 12px !important;
-  margin: 18px 0 0 !important;
-  max-width: none !important;
+.build code span {
+  white-space: nowrap;
+}
+.build button {
+  min-height: 44px;
+  min-width: 6em;
+  padding: 8px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--soft);
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.build button:hover {
+  background: var(--accent);
+  color: var(--paper);
+}
+.build [role="status"]:not(.copy-error) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.copy-error {
+  flex-basis: 100%;
+  font-size: 14px;
+  color: var(--accent);
+  line-height: 1.5;
+}
+.get .build-note {
+  font-size: 13px;
+  margin: 18px 0 0;
+  max-width: none;
 }
 .get .text-link {
   font-size: 14px;
@@ -796,6 +833,17 @@ footer a {
   .get-grid {
     gap: 40px;
   }
+  .build {
+    padding: 12px 14px;
+    gap: 8px;
+  }
+  .build button {
+    font-size: 13px;
+  }
+  .build code {
+    flex-basis: 19ch;
+    font-size: 13px;
+  }
   .commands {
     font-size: 13px;
   }
@@ -931,12 +979,6 @@ footer a {
   }
   .get p {
     font-size: 15px;
-  }
-  .build {
-    padding: 18px;
-  }
-  .build pre {
-    font-size: 12px;
   }
   footer {
     align-items: flex-start;
