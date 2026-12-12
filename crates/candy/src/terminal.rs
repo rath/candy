@@ -460,15 +460,17 @@ fn write_graphics(
 
 fn write_chunks(
     mut output: impl Write,
-    png: &[u8],
+    pixels: &[u8],
     control: &str,
     tmux: bool,
     quiet_chunks: bool,
 ) -> std::io::Result<()> {
     // tmux passthrough wraps each chunk separately and doubles its ESC bytes.
     let (start, escape, end) = graphics_framing(tmux);
-    let data = STANDARD.encode(png);
-    let chunks = data.as_bytes().chunks(4096);
+    // Kitty allows 4096 base64 bytes per packet. Split on full triples so
+    // only the last packet can contain padding, even for a large RGB frame.
+    let mut data = [0; 4096];
+    let chunks = pixels.chunks(data.len() / 4 * 3);
     let total = chunks.len();
     for (index, chunk) in chunks.enumerate() {
         let more = u8::from(index + 1 < total);
@@ -479,7 +481,10 @@ fn write_chunks(
         } else {
             write!(output, "{start}{escape}_Gm={more};")?;
         }
-        output.write_all(chunk)?;
+        let written = STANDARD
+            .encode_slice(chunk, &mut data)
+            .expect("a 3072-byte chunk always fits 4096 base64 bytes");
+        output.write_all(&data[..written])?;
         write!(output, "{escape}\\{end}")?;
     }
     Ok(())
@@ -731,6 +736,31 @@ mod tests {
         assert!(!pane_shows_images("/dev/ttys009\ton\tghostty 1.3.1", tty));
         assert!(!pane_shows_images("", tty));
     }
+    #[test]
+    fn inline_upload_keeps_padding_and_final_flag_on_the_last_packet() {
+        for length in [1, 2, 3071, 3072, 3073, 6144, 6146] {
+            let pixels = vec![0x7f; length];
+            let mut encoded = Vec::new();
+            write_chunks(&mut encoded, &pixels, "a=T,q=2", false, true).unwrap();
+            let text = String::from_utf8(encoded).unwrap();
+            let packets: Vec<_> = text.split_terminator("\x1b\\").collect();
+            assert_eq!(packets.len(), length.div_ceil(3072));
+            let mut payload = String::new();
+            for (i, packet) in packets.iter().enumerate() {
+                let (control, data) = packet.split_once(';').unwrap();
+                let more = i + 1 < packets.len();
+                assert!(control.contains("q=2"));
+                assert!(control.contains(if more { "m=1" } else { "m=0" }));
+                if more {
+                    assert_eq!(data.len(), 4096);
+                    assert!(!data.contains('='));
+                }
+                payload.push_str(data);
+            }
+            assert_eq!(payload, STANDARD.encode(pixels));
+        }
+    }
+
     #[test]
     fn graphics_chunks_roundtrip_payload() {
         let data: Vec<u8> = (0..12000).map(|i| (i % 251) as u8).collect();
