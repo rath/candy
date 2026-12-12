@@ -10,6 +10,7 @@ use std::{
 
 mod history;
 pub mod input;
+mod lanczos;
 pub mod svg;
 pub use history::History;
 
@@ -128,13 +129,17 @@ struct ResizeSource<'a> {
 
 impl<'a> ResizeSource<'a> {
     fn new(image: &'a RgbaImage, width: u32, height: u32) -> Self {
-        // imageops resizes vertically first, allocating image.width × height
-        // RGBA floats. Shrink first when the other axis grows so the
-        // intermediate stays within the validated pixel limit.
-        Self {
-            image,
-            transpose: width < image.width() && height > image.height(),
-        }
+        // Both filters work vertically first. When one axis shrinks and
+        // the other grows, do the reduction first to bound the work.
+        // Otherwise keep very wide panoramas out of the row buffer.
+        let transpose = if width < image.width() && height > image.height() {
+            true
+        } else if width > image.width() && height < image.height() {
+            false
+        } else {
+            image.width() > lanczos::MAX_CACHED_COLUMNS
+        };
+        Self { image, transpose }
     }
 
     fn axes(&self, x: u32, y: u32) -> (u32, u32) {
@@ -155,25 +160,6 @@ impl image::GenericImageView for ResizeSource<'_> {
     }
 }
 
-// Lanczos has negative weights, so a filtered edge can exceed full opacity.
-// imageops clamps the final channels independently. Leave room above 1/2 so
-// we can divide by the actual filtered alpha before clamping it to 8 bits.
-// Triangle previews have only positive weights and can keep the u16 buffer.
-struct LanczosSource<'a>(&'a ResizeSource<'a>);
-
-impl image::GenericImageView for LanczosSource<'_> {
-    type Pixel = Rgba<f32>;
-
-    fn dimensions(&self) -> (u32, u32) {
-        self.0.dimensions()
-    }
-
-    fn get_pixel(&self, x: u32, y: u32) -> Self::Pixel {
-        let pixel = self.0.get_pixel(x, y);
-        Rgba(pixel.0.map(|c| f32::from(c) / (2.0 * 255.0 * 255.0)))
-    }
-}
-
 fn resize_rgba(
     input: &RgbaImage,
     width: u32,
@@ -186,6 +172,9 @@ fn resize_rgba(
         return Ok(input.clone());
     }
     let source = ResizeSource::new(input, width, height);
+    if matches!(filter, imageops::FilterType::Lanczos3) {
+        return Ok(lanczos::resize(&source, width, height));
+    }
     let first_alpha = input[(0, 0)][3];
     if !source.transpose && input.pixels().all(|p| p[3] == first_alpha) {
         return Ok(if first_alpha == 0 {
@@ -195,18 +184,6 @@ fn resize_rgba(
         });
     }
     let (w, h) = source.axes(width, height);
-    if matches!(filter, imageops::FilterType::Lanczos3) {
-        let resized = imageops::resize(&LanczosSource(&source), w, h, filter);
-        return Ok(RgbaImage::from_fn(width, height, |x, y| {
-            let Rgba([r, g, b, a]) = resized[source.axes(x, y)];
-            let alpha = (a * 2.0 * 255.0).round() as u8;
-            if alpha == 0 {
-                return Rgba([0; 4]);
-            }
-            let straight = |c: f32| (c * 255.0 / a).round() as u8;
-            Rgba([straight(r), straight(g), straight(b), alpha])
-        }));
-    }
     let resized = imageops::resize(&source, w, h, filter);
     Ok(RgbaImage::from_fn(width, height, |x, y| {
         let Rgba([r, g, b, a]) = resized[source.axes(x, y)];
