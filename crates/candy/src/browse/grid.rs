@@ -296,50 +296,43 @@ fn note(frame: &mut Frame, area: Rect, text: &str) {
 }
 
 /// Shortens a name to `width` columns by replacing its middle with an
-/// ellipsis, keeping numbers and extensions at both ends readable. Cuts fall
-/// only before characters that occupy columns, so combining marks and
-/// decomposed jamo stay with their base character.
+/// ellipsis, keeping numbers and extensions at both ends readable. Match
+/// Ratatui's grapheme boundaries, including decomposed jamo and joined emoji.
 pub(super) fn fit_middle(text: &str, width: usize) -> String {
-    let total = Line::raw(text).width();
-    if total <= width {
+    let span = Span::raw(text);
+    if span.width() <= width {
         return text.to_owned();
     }
     if width == 0 {
         return String::new();
     }
-    let mut buffer = [0; 4];
-    let widths: Vec<(char, usize)> = text
-        .chars()
-        .map(|c| (c, Line::raw(&*c.encode_utf8(&mut buffer)).width()))
+    let symbols: Vec<_> = span
+        .styled_graphemes(Style::new())
+        .map(|g| g.symbol)
         .collect();
     let budget = width - 1;
-    let mut head = String::new();
-    let mut head_width = 0;
-    let mut split = 0;
-    for (index, &(c, w)) in widths.iter().enumerate() {
-        if w > 0 && head_width + w > budget.div_ceil(2) {
+    let mut used = 0;
+    let mut result = String::new();
+    for &symbol in &symbols {
+        let cells = Span::raw(symbol).width();
+        if used + cells > budget.div_ceil(2) {
             break;
         }
-        head.push(c);
-        head_width += w;
-        split = index + 1;
+        result.push_str(symbol);
+        used += cells;
     }
-    let mut tail = Vec::new();
-    let mut tail_width = 0;
-    let mut pending = Vec::new();
-    for &(c, w) in widths[split..].iter().rev() {
-        pending.push(c);
-        if w == 0 {
-            continue;
-        }
-        if head_width + tail_width + w > budget {
+    result.push('…');
+    let mut tail = symbols.len();
+    for &symbol in symbols.iter().rev() {
+        let cells = Span::raw(symbol).width();
+        if used + cells > budget {
             break;
         }
-        tail_width += w;
-        tail.append(&mut pending);
+        used += cells;
+        tail -= 1;
     }
-    tail.reverse();
-    format!("{head}…{}", tail.into_iter().collect::<String>())
+    result.extend(symbols[tail..].iter().copied());
+    result
 }
 
 #[cfg(test)]
@@ -393,6 +386,16 @@ mod tests {
             format!("{han}….png")
         );
         assert_eq!(fit_middle(&format!("abcdef{han}"), 6), format!("abc…{han}"));
+        for cluster in ["👨‍👩‍👧‍👦", "👩🏽‍💻", "🇰🇷"] {
+            assert_eq!(
+                fit_middle(&format!("{cluster}abcde.png"), 5),
+                format!("{cluster}…ng")
+            );
+            assert_eq!(
+                fit_middle(&format!("abcdef{cluster}"), 5),
+                format!("ab…{cluster}")
+            );
+        }
         assert_eq!(fit_middle("abc", 0), "");
         assert_eq!(fit_middle("abcdef", 1), "…");
     }
