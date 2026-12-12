@@ -120,11 +120,11 @@
           "operatingSystem": "macOS 14.0 or later",
           "processorRequirements": "Apple Silicon (arm64)",
           "softwareRequirements": "macOS 14 (Sonoma) or later on Apple Silicon",
-          "softwareVersion": "0.5.0",
+          "softwareVersion": "0.5.1",
           "datePublished": "2026-10-11",
-          "dateModified": "2026-12-01",
-          "releaseNotes": "https://github.com/rath/candy/releases/tag/v0.5.0",
-          "downloadUrl": "https://github.com/rath/candy/releases/download/v0.5.0/Candy-0.5.0-macos-arm64.zip",
+          "dateModified": "2026-12-12",
+          "releaseNotes": "https://github.com/rath/candy/releases/tag/v0.5.1",
+          "downloadUrl": "https://github.com/rath/candy/releases/download/v0.5.1/Candy-0.5.1-macos-arm64.zip",
           "installUrl": "https://candy.told.me/#get",
           "sameAs": [
             "https://github.com/rath/candy"
@@ -261,7 +261,7 @@
               "name": "Will Candy overwrite my original image?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Not by default. In the app, the first Save always asks for a new file and protects the original path, including symlinks and hardlinks; subsequent saves update that copy. In the CLI, editing commands write to -o and only modify the input file when you explicitly pass --in-place."
+                "text": "The app asks you to save a copy and protects the original, including symbolic and hard links. Later saves update that copy. In the CLI, use -o to save a copy. Only --in-place can replace the original, and only if the file contains a single image or frame and its extension supports saving in the original format."
               }
             },
             {
@@ -333,13 +333,13 @@
             Highlight the departure time. Pixelate the booking code. Candy is a free Mac image editor that saves your edits to a copy.
           </p>
           <div class="actions">
-            <a class="button" href="https://github.com/rath/candy/releases/download/v0.5.0/Candy-0.5.0-macos-arm64.zip"
+            <a class="button" href="https://github.com/rath/candy/releases/download/v0.5.1/Candy-0.5.1-macos-arm64.zip"
               >Download for Mac</a
             ><a class="text-link" href="#get"><span>Install with </span>Homebrew</a>
           </div>
           <p class="requirement">
             <span>macOS 14 or later · Apple Silicon</span>
-            <a href="https://github.com/rath/candy/releases/tag/v0.5.0">What’s new in 0.5.0</a>
+            <a href="https://github.com/rath/candy/releases/tag/v0.5.1">What’s new in 0.5.1</a>
           </p>
         </div>
         <figure class="hero-visual">
@@ -525,8 +525,8 @@
         <div id="media" class="wrap media-grid">
           <div>
             <h3>Video and sound, in the same terminal.</h3>
-            <p>Install FFmpeg and <code>candy browse</code> also plays video and audio files in Ghostty or kitty, including inside tmux. Playback is built into the standard CLI. Pass a file to start immediately, with sound through your Mac.</p>
-            <p><kbd>Space</kbd> pauses, <kbd>Left</kbd>/<kbd>Right</kbd> seek, and <kbd>m</kbd> mutes. Videos keep their original resolution and fit the window. <kbd>Esc</kbd> stops playback and returns to the folder.</p>
+            <p>With FFmpeg installed, the standard CLI plays video and audio in Ghostty or kitty, even inside tmux. Pass a file to <code>candy browse</code> to start playback with sound through your Mac. Videos keep their original resolution and fit the window.</p>
+            <p><kbd>Space</kbd> pauses or resumes, and <kbd>Left</kbd>/<kbd>Right</kbd> seek. Press <kbd>m</kbd> to toggle mute across files for this session. If playback stalls, <kbd>r</kbd> reopens the file from the start. <kbd>Esc</kbd> returns to the folder.</p>
           </div>
           <div>
             <pre class="commands"><code><span class="comment"># Install FFmpeg once</span>
@@ -548,7 +548,7 @@
             </p>
             <a
               class="text-link"
-              href="https://github.com/rath/candy/releases/download/v0.5.0/Candy-0.5.0-macos-arm64.zip"
+              href="https://github.com/rath/candy/releases/download/v0.5.1/Candy-0.5.1-macos-arm64.zip"
               >Download Candy for Mac</a
             >
           </div>
@@ -590,7 +590,7 @@
             <article>
               <h3>Will Candy overwrite my original image?</h3>
               <p>
-                Not by default. In the app, the first Save always asks for a new file and protects the original path, including symlinks and hardlinks; subsequent saves update that copy. In the CLI, editing commands write to <code>-o</code> and only modify the input file when you explicitly pass <code>--in-place</code>.
+                The app asks you to save a copy and protects the original, including symbolic and hard links. Later saves update that copy. In the CLI, use <code>-o</code> to save a copy. Only <code>--in-place</code> can replace the original, and only if the file contains a single image or frame and its extension supports saving in the original format.
               </p>
             </article>
             <article>
@@ -624,6 +624,11 @@
           </div>
           <ol class="changelog">
             <li>
+              <a class="version" href="https://github.com/rath/candy/releases/tag/v0.5.1">0.5.1</a>
+              <time datetime="2026-12-12">December 12, 2026</time>
+              <p>Resizing transparent images no longer leaves bright fringes, and failed edits preserve detected text boxes. In <code>candy browse</code>, mute stays on when you switch files and <kbd>r</kbd> reopens a stalled video or audio file.</p>
+            </li>
+            <li>
               <a class="version" href="https://github.com/rath/candy/releases/tag/v0.5.0">0.5.0</a>
               <time datetime="2026-12-01">December 1, 2026</time>
               <p><code>candy browse</code> now plays video and audio with FFmpeg, including inside tmux; pass a file to start immediately. Browsing gains keyboard help, clearer loading and error states, and reliable navigation and thumbnails in narrow windows.</p>
@@ -633,15 +638,15 @@
               <time datetime="2026-11-23">Nov 23, 2026</time>
               <p>New <code>candy browse</code> pages through a folder of images in the terminal, with a preview beside the list or a grid of thumbnails, and walks into subfolders as it goes. Press <code>e</code> to edit the selected image in the app. Camera RAW files now open at full resolution.</p>
             </li>
-            <li>
-              <a class="version" href="https://github.com/rath/candy/releases/tag/v0.3.5">0.3.5</a>
-              <time datetime="2026-11-15">Nov 15, 2026</time>
-              <p>An eyedropper magnifies the pixels under the pointer. Pin one, nudge it with the arrow keys, and copy its color as hex or RGB, read from the full-resolution image.</p>
-            </li>
           </ol>
           <details>
             <summary>Earlier versions</summary>
             <ol class="changelog">
+              <li>
+                <a class="version" href="https://github.com/rath/candy/releases/tag/v0.3.5">0.3.5</a>
+                <time datetime="2026-11-15">Nov 15, 2026</time>
+                <p>An eyedropper magnifies the pixels under the pointer. Pin one, nudge it with the arrow keys, and copy its color as hex or RGB, read from the full-resolution image.</p>
+              </li>
               <li>
                 <a class="version" href="https://github.com/rath/candy/releases/tag/v0.3.4">0.3.4</a>
                 <time datetime="2026-11-15">Nov 15, 2026</time>

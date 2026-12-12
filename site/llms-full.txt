@@ -7,8 +7,8 @@
 - Japanese URL: https://candy.told.me/ja/
 - Concise LLM index: https://candy.told.me/llms.txt
 - Source code: https://github.com/rath/candy
-- Latest release: v0.5.0 (2026-12-01)
-- Direct download (v0.5.0, Apple Silicon): https://github.com/rath/candy/releases/download/v0.5.0/Candy-0.5.0-macos-arm64.zip
+- Latest release: v0.5.1 (2026-12-12)
+- Direct download (v0.5.1, Apple Silicon): https://github.com/rath/candy/releases/download/v0.5.1/Candy-0.5.1-macos-arm64.zip
 - License: MIT (https://github.com/rath/candy/blob/main/LICENSE)
 - Author: Jang-Ho Hwang (황장호), https://xrath.com
 
@@ -36,7 +36,7 @@ brew update && brew upgrade --cask candy
 
 ### Direct ZIP Download
 
-Download `Candy-0.5.0-macos-arm64.zip` from https://github.com/rath/candy/releases/latest, unzip it, and drag `Candy.app` into `/Applications`. Public releases are signed with a Developer ID Application certificate and notarized by Apple. The CLI binary is bundled inside the app at `Candy.app/Contents/Helpers/candy` (separate from `Contents/MacOS/Candy` to avoid case-insensitive APFS name collisions).
+Download `Candy-0.5.1-macos-arm64.zip` from https://github.com/rath/candy/releases/tag/v0.5.1, unzip it, and drag `Candy.app` into `/Applications`. Public releases are signed with a Developer ID Application certificate and notarized by Apple. The CLI binary is bundled inside the app at `Candy.app/Contents/Helpers/candy` (separate from `Contents/MacOS/Candy` to avoid case-insensitive APFS name collisions).
 
 ### Building from Source
 
@@ -79,7 +79,7 @@ Candy follows the system appearance (light/dark) and system language (English, K
 ## Original File Protection & Privacy
 
 - **GUI save safety**: First Save always prompts for a new destination and refuses to overwrite the original input path, including symlink and hardlink aliases. Subsequent saves update the newly created copy. Saves encode to a temporary file before atomic replacement. Closing unsaved documents prompts to save or discard.
-- **CLI save safety**: Editing commands write to `-o <path>`. `--force` permits replacing a separate output. Only an explicit `-i` / `--in-place` replaces the input, preserving permissions and following symlinks to their targets. Re-encoding drops source metadata. Use a separate output for format conversions and multi-image files because Candy edits only the first image or frame.
+- **CLI save safety**: Editing commands write to `-o <path>`. `--force` permits replacing a separate output. Only an explicit `-i` / `--in-place` replaces the input, preserving permissions and following symlinks to their targets. Candy requires Image I/O to report exactly one image or frame and the resolved target extension to support saving in the original format. Use `-o` to convert formats or edit only the first frame of an animation. Re-encoding drops source metadata and recompresses lossy formats.
 - **Privacy**: All decoding, editing, Apple Vision text-region detection, and encoding run 100% locally on the Mac. No network requests, telemetry, accounts, cloud storage, or remote AI APIs exist in the app or CLI.
 
 ## Terminal Workflow & CLI Reference
@@ -128,8 +128,9 @@ candy browse recording.m4a
 - A directory opens silently, with still video previews and an Audio label for audio-only files. Enter starts playback; passing a video or audio file directly starts immediately.
 - Video preserves its original pixel dimensions after rotation, targets 12 fps, and fits the terminal while preserving display aspect ratio. Only directory thumbnails are reduced (at most 854 × 480). Slow display drops old frames instead of queuing them.
 - Sound uses the Mac's default audio device and drives the playback clock. Playback stays inside Ghostty or kitty, including tmux with `allow-passthrough`. A supported terminal is required even for audio-only files. Over SSH, sound plays on the Mac running Candy.
-- Space pauses/resumes, Left/Right or `h`/`l` seek 5 seconds, `m` toggles mute, Home/`g` returns to the beginning, `r` restarts, and Up/Down or `k`/`j` selects the previous/next file. Esc/Enter stops playback and returns to browsing; `q`/Ctrl-C stops and quits.
-- Resizing preserves pause and position. Leaving playback stops decoders and cleans up temporary files. Missing FFmpeg reports installation guidance; `r` retries errors.
+- Space pauses, resumes or replays a finished file. Left/Right or `h`/`l` seek 5 seconds. Home/`g` returns to the beginning and preserves pause. Up/Down or `k`/`j` selects the previous/next file. Esc/Enter stops playback and returns to browsing. `q`/Ctrl-C stops and quits.
+- Press `m` to toggle mute. The setting survives file changes, retries and returns to the list or grid. Each new browser session starts with sound enabled. Press `r` to reopen the file and restart playback, even after a stall.
+- Resizing preserves pause and position. Leaving playback stops decoders and cleans up temporary files. If FFmpeg is missing, Candy shows installation instructions.
 - Format support follows the installed FFmpeg build. No network streams, playlists, subtitles, remote audio forwarding, or HDR tone mapping. The native Mac app remains an image editor.
 
 ### CLI Image Editing Commands
@@ -177,7 +178,7 @@ Candy is a free, MIT-licensed native macOS image editor and CLI built with Swift
 No. Every edit, format conversion, and Apple Vision text-region detection runs locally on your Mac with no cloud service, account, telemetry, or network request. Because mosaic is a visual effect and text detection can occasionally miss text, always review detected boxes before sharing sensitive images.
 
 ### Will Candy overwrite my original image?
-Not by default. In the app, the first Save always asks for a new file and protects the original path, including symlinks and hardlinks; subsequent saves update that copy. In the CLI, editing commands write to `-o` and only modify the input file when you explicitly pass `--in-place`.
+The app asks you to save a copy and protects the original, including symbolic and hard links. Later saves update that copy. In the CLI, use `-o` to save a copy. Only `--in-place` can replace the original, and only if the file contains a single image or frame and its extension supports saving in the original format.
 
 ### Which Macs and macOS versions are supported?
 Public releases require Apple Silicon and macOS 14 (Sonoma) or later, and are signed with a Developer ID and notarized by Apple. The interface follows macOS in English, Korean, and Japanese. Windows, Linux, and iOS are not supported; Intel Macs can build from source with Rust and Xcode.
@@ -190,6 +191,7 @@ Candy opens everything macOS Image I/O decodes (including PNG, JPEG, WebP, HEIC,
 
 ## Release History
 
+- **0.5.1** (2026-12-12): Fixed bright fringes when resizing transparent images, accidental transparency in GIF exports and lost text boxes after failed edits. The CLI rejects in-place edits that would discard frames or change formats. Terminal playback keeps mute across files, and `r` reopens stalled files.
 - **0.5.0** (2026-12-01): Video and audio playback included in the standard CLI with separate FFmpeg installation; direct-file autoplay, original-resolution video at 12 fps, pause, seek and mute. Added browser keyboard help, clear loading/error states, consistent thumbnails and narrow-window navigation.
 - **0.4.0** (2026-11-23): Added `candy browse` terminal directory browser (list preview, thumbnail grid, subfolder navigation, `e` to edit in Candy.app). Camera RAW files now open at full resolution.
 - **0.3.5** (2026-11-15): Added full-resolution Eyedropper tool with 11×11 magnifying loupe, pixel pinning, arrow-key nudging, and hex/RGB copy.
