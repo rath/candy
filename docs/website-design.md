@@ -48,8 +48,8 @@ typography:
     fontWeight: 650
   command:
     fontFamily: "ui-monospace, SFMono-Regular, Consolas, monospace"
-    fontSize: "16px"
-    lineHeight: 2
+    fontSize: "14px"
+    lineHeight: 1.6
 rounded:
   control: "10px"
   build: "12px"
@@ -97,15 +97,15 @@ The site explicitly uses a light color scheme, independently of the native app's
 
 Use the platform sans-serif stack without downloaded or bundled fonts, including for the header name, so the pages make no font request. Command examples use the platform monospace stack. Headings have tight tracking and balanced wrapping; paragraphs have generous leading. Introductory copy is limited to 38 characters per line, feature copy to 35, and other prose generally to 45–50.
 
-Korean headings and paragraphs keep words together, including feature titles and installation notes. The Korean display role has its own size and leading; its introductory copy is 18px. At the intermediate breakpoint English display text becomes 52px. At the mobile breakpoint display text is 56px in English and 50px in Korean; on the narrowest screens these become 48px and 44px. Mobile English introductory copy becomes 17px and feature copy 14px.
+Korean headings and paragraphs keep words together, including feature titles and installation notes. Korean and Japanese intros use 18px text. Display type scales with viewport width at intermediate and phone sizes. On phones it tops out at 56px in English, 52px in Korean and 44px in Japanese. Mobile English introductory copy becomes 17px and feature copy 14px.
 
 ## Layout
 
-The centered content width is capped at 1200px with 40px side gutters. At 950px viewport width the gutters become 24px; at 700px they become 20px. The desktop hero uses a `.86fr / 1.14fr` split with a 56px gap. Terminal and build sections use equal columns with a 72px gap. Features use three columns and top rules rather than enclosing cards.
+The centered content width is capped at 1200px with 40px side gutters. At 950px viewport width the gutters become 24px; at 700px they become 20px. The desktop hero uses a `.86fr / 1.14fr` split with a 56px gap. The terminal examples get the wider column of a 1 to 1.15 split with a 64px gap. Installation uses equal columns with a 72px gap. Features use three columns and top rules rather than enclosing cards.
 
-At 950px the hero gap becomes 32px and terminal/build gaps become 40px. At 700px the hero, terminal and build sections stack; features become two columns, file-format rows stack, and the footer becomes vertical. Below 370px features become a single column. Action links wrap naturally. Code examples scroll horizontally within their own blocks.
+At 950px the hero gap becomes 32px and terminal/build gaps become 40px. At 700px the hero, terminal and build sections stack; features become two columns, file-format rows stack, and the footer becomes vertical. Below 370px features become a single column. Action links wrap naturally. Command examples wrap under the start of the command, leaving the shell prompt in its own gutter.
 
-Desktop hero padding is 64px above and 90px below, increasing to 90px and 110px at 1500px. Other major sections use 50–88px vertical padding. Mobile section padding reduces to 36–54px. The mobile header keeps language navigation and hides its extra GitHub link; the hero still provides GitHub access.
+Desktop hero padding is 64px above and 90px below, increasing to 90px and 110px at 1500px. Other major sections use 50–88px vertical padding. Mobile section padding reduces to 36–54px. The desktop header links directly to the tools, terminal guide, FAQ and changelog. At 700px and below, the brand, language choices and GitHub corner remain visible.
 
 ## Elevation & Depth
 
@@ -118,7 +118,7 @@ Rounded corners identify the primary action, image, coral stage and build block.
 ## Components
 
 - **Brand mark:** `assets/mark.svg`, a coral spiral disc with a white band and coral rim, sits at 30px beside the product name set as live text in the system font: “Candy” in English and Japanese and “캔디” in Korean, 25px bold (23px on mobile) with −0.02em tracking, in ink. The text names the link. The favicon `assets/favicon.svg` sets a cream and coral spiral on a deep rust (`#6b2a1e`) rounded square so it stays legible in light and dark tab bars. The mark and favicon reuse the app icon's lollipop spiral from `scripts/icon/`; social cards rebuild with `scripts/build-og.sh` after the mark or name changes.
-- **Primary action:** an anchor styled as an ink button, with a minimum height of 48px. Its destination is the installation section. Supporting actions remain underlined text links.
+- **Primary action:** an anchor styled as an ink button, with a minimum height of 48px. It downloads the signed Mac ZIP. The underlined Homebrew link jumps to the installation section.
 - **Language navigation:** visible English, Korean and Japanese links, each declaring its language. The current page is bold and marked with `aria-current="page"`.
 - **Editor demo:** a muted, looping, inline H.264 video per language (1280 × 1100, about 26 s, under 0.8 MB) of the real Candy window, in the light appearance and the page's language, editing three made-up screenshots in turn: a group chat, a spreadsheet and an order page. Each scene mosaics personal details and highlights the line that matters; the chat scene ends with the eyedropper reading an avatar's color. The loop opens and closes on the finished order page, which is also the poster, so the seam is invisible. Corners are clipped at 12 px to match the recorded window. A 34 px pause button beside each caption has a 44 px hit area. Both demos start only while visible and honor manual pauses. Without JavaScript or if a video fails, its poster or still remains visible. With reduced motion, a still of the finished order page replaces the video and the button. Asset provenance is recorded in `site/assets/credits.txt`.
 - **Social cards:** separate English, Korean and Japanese PNGs at 1200 × 630, rendered from `scripts/og/index.html`. Warm paper carries the mark and localized name, large localized headline, short product description and domain; an angled coral panel carries the language's finished order-page still, platform requirements and the download size, matching the hero. The system font stack, ink and accent colors extend the landing page. These static export layouts do not affect the responsive website.

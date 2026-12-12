@@ -47,7 +47,8 @@ header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding-block: 30px;
+  gap: 40px;
+  padding-block: 25px;
 }
 .brand {
   font-size: 25px;
@@ -63,20 +64,39 @@ header {
   height: 30px;
 }
 nav {
+  flex: 1;
   display: flex;
-  gap: 28px;
+  justify-content: space-between;
   align-items: center;
   font-size: 14px;
 }
+nav .sections,
 nav .languages {
   display: flex;
-  gap: 12px;
+  gap: 16px;
+}
+nav .sections {
+  gap: 24px;
+}
+nav a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 40px;
+}
+nav .sections a {
+  font-weight: 600;
+  text-decoration: none;
+}
+nav .languages {
+  margin-left: auto;
 }
 nav [aria-current] {
   text-decoration: none;
   font-weight: 700;
 }
-nav a:not([aria-current]) {
+nav .languages a:not([aria-current], :hover) {
   color: var(--muted);
 }
 .github-corner {
@@ -168,7 +188,7 @@ h1 span {
 .actions {
   display: flex;
   align-items: center;
-  gap: 24px;
+  gap: 12px 24px;
   margin-top: 30px;
   flex-wrap: wrap;
 }
@@ -192,6 +212,11 @@ h1 span {
 .text-link {
   font-size: 15px;
   font-weight: 600;
+}
+.actions .text-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
 }
 .requirement {
   font-size: 13px;
@@ -292,8 +317,8 @@ figcaption {
 }
 .terminal-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 72px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 64px;
   align-items: center;
 }
 h2 {
@@ -312,21 +337,39 @@ p {
   margin: 0;
   max-width: 50ch;
 }
+.terminal-grid p code {
+  white-space: nowrap;
+}
 .commands {
   margin: 0;
-  font-size: 15px;
-  line-height: 2;
-  overflow: auto;
-  tab-size: 2;
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: normal;
+  overflow-wrap: anywhere;
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
-.commands .prompt {
-  color: #81756c;
+.commands code {
+  display: grid;
+  gap: 6px;
+  font: inherit;
+}
+.command {
+  position: relative;
+  padding-inline-start: 2ch;
+}
+.command::before {
+  content: "$ " / "";
+  position: absolute;
+  left: 0;
+  color: var(--accent);
   user-select: none;
 }
 .commands .comment {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
+}
+.commands .comment:not(:first-child) {
+  margin-top: 12px;
 }
 .browse-grid {
   display: grid;
@@ -371,6 +414,7 @@ p {
   max-width: 65ch;
   text-wrap: pretty;
 }
+.terminal-grid p + p,
 .media-grid p + p {
   margin-top: 14px;
 }
@@ -465,7 +509,7 @@ h3 {
 }
 .get-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 72px;
 }
 .get p {
@@ -724,6 +768,12 @@ footer a {
   }
 }
 @media (max-width: 950px) {
+  header {
+    gap: 24px;
+  }
+  nav .sections {
+    gap: 16px;
+  }
   .wrap {
     width: calc(100% - 48px);
   }
@@ -732,7 +782,11 @@ footer a {
     padding-block: 42px 64px;
   }
   h1 {
-    font-size: 52px;
+    font-size: clamp(40px, 5.3vw, 50px);
+  }
+  :lang(ko) h1,
+  :lang(ja) h1 {
+    font-size: 4.55vw;
   }
   .stage {
     padding: 28px 18px;
@@ -741,6 +795,9 @@ footer a {
   .browse-grid,
   .get-grid {
     gap: 40px;
+  }
+  .commands {
+    font-size: 13px;
   }
   .faq-grid {
     gap: 28px 36px;
@@ -757,13 +814,17 @@ footer a {
     width: calc(100% - 40px);
   }
   header {
-    padding-block: 23px;
+    padding-block: 18px;
+    gap: 10px;
   }
   .brand {
     font-size: 23px;
   }
-  nav {
-    gap: 20px;
+  nav .sections {
+    display: none;
+  }
+  nav .languages {
+    gap: 10px;
   }
   .github-corner {
     width: 60px;
@@ -778,8 +839,7 @@ footer a {
     gap: 44px;
   }
   h1 {
-    font-size: 56px;
-    max-width: 10ch;
+    font-size: min(12.5vw, 56px);
   }
   .intro {
     max-width: 42ch;
@@ -787,6 +847,7 @@ footer a {
   }
   .actions {
     margin-top: 24px;
+    gap: 8px 16px;
   }
   .hero-visual {
     padding-inline: 6px;
@@ -894,28 +955,22 @@ footer a {
     margin: 0;
   }
   :lang(ko) h1 {
-    font-size: 50px;
-    max-width: 11ch;
+    font-size: min(9.9vw, 52px);
   }
   :lang(ja) h1 {
-    font-size: 44px;
+    font-size: min(10.6vw, 44px);
   }
 }
 @media (max-width: 370px) {
   .feature-grid {
     grid-template-columns: 1fr;
   }
-  h1 {
-    font-size: 48px;
+  header nav {
+    padding-right: 32px;
   }
-  :lang(ko) h1 {
-    font-size: 44px;
-  }
-  :lang(ja) h1 {
-    font-size: 38px;
-  }
-  .actions {
-    gap: 18px;
+  .github-corner {
+    width: 48px;
+    height: 48px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
