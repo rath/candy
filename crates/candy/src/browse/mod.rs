@@ -21,12 +21,11 @@ use ratatui::{
         execute,
         terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate},
     },
-    widgets::ListState,
 };
 use std::{
     io::{self, IsTerminal, Write},
     panic,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -99,8 +98,6 @@ struct Sent {
 
 struct Session {
     terminal: DefaultTerminal,
-    list: ListState,
-    list_directory: PathBuf,
     tmux: bool,
     ids: terminal::ImageIds,
     live: Vec<u32>,
@@ -120,8 +117,6 @@ impl Session {
         let terminal = ratatui::try_init().inspect_err(|_| ratatui::restore())?;
         let session = Self {
             terminal,
-            list: ListState::default(),
-            list_directory: PathBuf::new(),
             tmux,
             ids: terminal::ImageIds::new(),
             live: Vec::new(),
@@ -164,10 +159,6 @@ impl Session {
         if app.entry().is_none() || app.in_grid() || app.list_width() == app.screen.columns {
             self.shown = None;
         }
-        if self.list_directory != app.listing.directory {
-            self.list = ListState::default();
-            self.list_directory.clone_from(&app.listing.directory);
-        }
         let thumbs = &self.thumbs;
         self.pending.retain(|pending| match &pending.target {
             Target::Preview(placement) => placement.generation == app.generation,
@@ -182,7 +173,7 @@ impl Session {
         execute!(self.terminal.backend_mut(), BeginSynchronizedUpdate)?;
         self.painted_at = Instant::now();
         self.terminal.draw(|frame| {
-            view::draw(frame, app, &mut self.list, self.shown, &self.thumbs);
+            view::draw(frame, app, self.shown, &self.thumbs);
         })?;
         execute!(self.terminal.backend_mut(), EndSynchronizedUpdate)?;
         // Delete images only after the frame that stopped showing them.

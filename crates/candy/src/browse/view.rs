@@ -64,24 +64,11 @@ pub(super) fn draw_image(frame: &mut Frame, area: Rect, id: u32, columns: u16, r
     }
 }
 
-pub(super) fn draw(
-    frame: &mut Frame,
-    app: &App,
-    list_state: &mut ListState,
-    shown: Option<Shown>,
-    thumbs: &Thumbs,
-) {
-    draw_at(frame, app, list_state, shown, thumbs, Instant::now());
+pub(super) fn draw(frame: &mut Frame, app: &App, shown: Option<Shown>, thumbs: &Thumbs) {
+    draw_at(frame, app, shown, thumbs, Instant::now());
 }
 
-fn draw_at(
-    frame: &mut Frame,
-    app: &App,
-    list_state: &mut ListState,
-    shown: Option<Shown>,
-    thumbs: &Thumbs,
-    now: Instant,
-) {
+fn draw_at(frame: &mut Frame, app: &App, shown: Option<Shown>, thumbs: &Thumbs, now: Instant) {
     if let Some(offset) = app.help {
         super::help::draw(frame, offset);
         return;
@@ -114,7 +101,7 @@ fn draw_at(
         let width = app.list_width().min(area.width);
         let list = Rect::new(area.x, area.y, width, height);
         if width > 0 {
-            draw_list(frame, list, app, list_state);
+            draw_list(frame, list, app);
         }
         let title_rows = u16::from(app.in_viewer()).min(height);
         if title_rows > 0 {
@@ -188,7 +175,7 @@ pub(super) fn title(app: &App, width: u16) -> Line<'static> {
     }
 }
 
-fn draw_list(frame: &mut Frame, list: Rect, app: &App, list_state: &mut ListState) {
+fn draw_list(frame: &mut Frame, list: Rect, app: &App) {
     let borders = if list.width == app.screen.columns {
         Borders::NONE
     } else {
@@ -201,13 +188,15 @@ fn draw_list(frame: &mut Frame, list: Rect, app: &App, list_state: &mut ListStat
         title(app, inner.width),
         Rect::new(inner.x, inner.y, inner.width, inner.height.min(1)),
     );
+    // List collects every item eagerly. Format only the rows on screen.
+    let visible = app.visible_entries();
+    let selected = app.entry().map(|_| app.selected - visible.start);
     let items =
-        List::new(app.listing.entries.iter().map(|entry| {
+        List::new(app.listing.entries[visible].iter().map(|entry| {
             grid::fit_middle(&entry.name, usize::from(inner.width.saturating_sub(2)))
         }))
         .highlight_style(Style::new().add_modifier(Modifier::REVERSED))
         .highlight_symbol("> ");
-    list_state.select(app.entry().map(|_| app.selected));
     frame.render_stateful_widget(
         items,
         Rect::new(
@@ -216,7 +205,7 @@ fn draw_list(frame: &mut Frame, list: Rect, app: &App, list_state: &mut ListStat
             inner.width,
             inner.height.saturating_sub(1),
         ),
-        list_state,
+        &mut ListState::default().with_selected(selected),
     );
 }
 
@@ -472,9 +461,7 @@ mod tests {
                 (deadline, true),
             ] {
                 terminal
-                    .draw(|frame| {
-                        draw_at(frame, &app, &mut ListState::default(), None, &thumbs, now)
-                    })
+                    .draw(|frame| draw_at(frame, &app, None, &thumbs, now))
                     .unwrap();
                 assert_eq!(
                     (0..11).any(|y| row(terminal.backend().buffer(), y).contains("Loading…")),
@@ -490,16 +477,7 @@ mod tests {
                 app.apply_preview(app.generation, Err("Broken PNG".into()));
             }
             terminal
-                .draw(|frame| {
-                    draw_at(
-                        frame,
-                        &app,
-                        &mut ListState::default(),
-                        None,
-                        &thumbs,
-                        deadline,
-                    )
-                })
+                .draw(|frame| draw_at(frame, &app, None, &thumbs, deadline))
                 .unwrap();
             assert!((0..11).all(|y| !row(terminal.backend().buffer(), y).contains("Loading…")));
             assert!(row(terminal.backend().buffer(), 11).contains("r retry"));
@@ -535,15 +513,7 @@ mod tests {
             };
             let mut terminal = Terminal::new(TestBackend::new(width, 8)).unwrap();
             terminal
-                .draw(|frame| {
-                    draw(
-                        frame,
-                        &app,
-                        &mut ListState::default(),
-                        None,
-                        &Thumbs::default(),
-                    )
-                })
+                .draw(|frame| draw(frame, &app, None, &Thumbs::default()))
                 .unwrap();
             let footer = row(terminal.backend().buffer(), 7);
             if width >= 16 {
@@ -560,15 +530,7 @@ mod tests {
         app.notice = Some("Cannot open the selected file: permission denied".into());
         let mut terminal = Terminal::new(TestBackend::new(40, 8)).unwrap();
         terminal
-            .draw(|frame| {
-                draw(
-                    frame,
-                    &app,
-                    &mut ListState::default(),
-                    None,
-                    &Thumbs::default(),
-                )
-            })
+            .draw(|frame| draw(frame, &app, None, &Thumbs::default()))
             .unwrap();
         assert!(row(terminal.backend().buffer(), 7).ends_with("? help  q quit"));
     }
@@ -591,42 +553,18 @@ mod tests {
         };
         let mut terminal = Terminal::new(TestBackend::new(40, 8)).unwrap();
         terminal
-            .draw(|frame| {
-                draw(
-                    frame,
-                    &app,
-                    &mut ListState::default(),
-                    Some(shown),
-                    &Thumbs::default(),
-                )
-            })
+            .draw(|frame| draw(frame, &app, Some(shown), &Thumbs::default()))
             .unwrap();
         assert!(row(terminal.backend().buffer(), 0).contains("Keyboard shortcuts"));
         assert!((0..8).all(|y| !row(terminal.backend().buffer(), y).contains('\u{10eeee}')));
         app.update(Action::Last);
         terminal
-            .draw(|frame| {
-                draw(
-                    frame,
-                    &app,
-                    &mut ListState::default(),
-                    Some(shown),
-                    &Thumbs::default(),
-                )
-            })
+            .draw(|frame| draw(frame, &app, Some(shown), &Thumbs::default()))
             .unwrap();
         assert!((1..7).any(|y| row(terminal.backend().buffer(), y).contains("Quit browser")));
         app.update(Action::Escape);
         terminal
-            .draw(|frame| {
-                draw(
-                    frame,
-                    &app,
-                    &mut ListState::default(),
-                    Some(shown),
-                    &Thumbs::default(),
-                )
-            })
+            .draw(|frame| draw(frame, &app, Some(shown), &Thumbs::default()))
             .unwrap();
         assert!((0..7).any(|y| row(terminal.backend().buffer(), y).contains('\u{10eeee}')));
     }
@@ -643,15 +581,7 @@ mod tests {
             app.update(Action::Last);
             let mut terminal = Terminal::new(TestBackend::new(columns, 12)).unwrap();
             terminal
-                .draw(|frame| {
-                    draw(
-                        frame,
-                        &app,
-                        &mut ListState::default(),
-                        None,
-                        &Thumbs::default(),
-                    )
-                })
+                .draw(|frame| draw(frame, &app, None, &Thumbs::default()))
                 .unwrap();
             assert!(row(terminal.backend().buffer(), 0).contains("/images"));
             assert!(row(terminal.backend().buffer(), 2).contains("folder/"));
@@ -671,20 +601,45 @@ mod tests {
                 rows: image_rows,
             };
             terminal
-                .draw(|frame| {
-                    draw(
-                        frame,
-                        &app,
-                        &mut ListState::default(),
-                        Some(shown),
-                        &Thumbs::default(),
-                    )
-                })
+                .draw(|frame| draw(frame, &app, Some(shown), &Thumbs::default()))
                 .unwrap();
             assert_eq!(row(terminal.backend().buffer(), 0).trim_end(), "/images");
             assert!(row(terminal.backend().buffer(), 1).contains('\u{10eeee}'));
             assert!(!row(terminal.backend().buffer(), 11).contains('\u{10eeee}'));
         }
+    }
+
+    #[test]
+    fn list_formats_one_page_and_keeps_the_selection_in_view_after_resize() {
+        let mut names = vec!["off-screen.png"; 10_000];
+        names.extend(["a.png", "b.png", "c.png", "d.png", "e.png"]);
+        let mut app = sample_app(&names);
+        app.update(Action::Resize(Screen {
+            columns: 40,
+            rows: 5,
+            ..Screen::default()
+        }));
+        app.update(Action::Last);
+        assert_eq!(app.visible_entries(), 10_002..10_005);
+        app.update(Action::Resize(Screen {
+            rows: 7,
+            ..app.screen
+        }));
+        assert_eq!(app.visible_entries(), 10_000..10_005);
+        app.update(Action::Previous);
+        let mut terminal = Terminal::new(TestBackend::new(40, 7)).unwrap();
+        terminal
+            .draw(|frame| draw(frame, &app, None, &Thumbs::default()))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(row(buffer, 1).trim(), "a.png");
+        assert_eq!(row(buffer, 4).trim(), "> d.png");
+        assert_eq!(row(buffer, 5).trim(), "e.png");
+
+        app.update(Action::Rescanned(sample_app(&["d.png"]).listing));
+        assert_eq!(app.visible_entries(), 0..1);
+        app.update(Action::Rescanned(sample_app(&[]).listing));
+        assert!(app.visible_entries().is_empty());
     }
 
     #[test]
@@ -698,15 +653,7 @@ mod tests {
         app.preview_error = Some("Bad image".into());
         let mut terminal = Terminal::new(TestBackend::new(80, 9)).unwrap();
         terminal
-            .draw(|frame| {
-                draw(
-                    frame,
-                    &app,
-                    &mut ListState::default(),
-                    None,
-                    &Thumbs::default(),
-                )
-            })
+            .draw(|frame| draw(frame, &app, None, &Thumbs::default()))
             .unwrap();
         let buf = terminal.backend().buffer();
         assert!(buf[(0, 1)].modifier.contains(Modifier::REVERSED));
@@ -758,7 +705,7 @@ mod tests {
         let thumbs = Thumbs::default();
         let mut terminal = Terminal::new(TestBackend::new(80, 10)).unwrap();
         terminal
-            .draw(|frame| draw(frame, &app, &mut ListState::default(), Some(shown), &thumbs))
+            .draw(|frame| draw(frame, &app, Some(shown), &thumbs))
             .unwrap();
         let buf = terminal.backend().buffer();
         let mut symbol = String::new();
@@ -777,7 +724,7 @@ mod tests {
         }
         app.generation += 1;
         terminal
-            .draw(|frame| draw(frame, &app, &mut ListState::default(), Some(shown), &thumbs))
+            .draw(|frame| draw(frame, &app, Some(shown), &thumbs))
             .unwrap();
         assert_eq!(terminal.backend().buffer()[(54, 3)].symbol(), " ");
     }
@@ -798,7 +745,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(80, 10)).unwrap();
         let thumbs = Thumbs::default();
         terminal
-            .draw(|frame| draw(frame, &app, &mut ListState::default(), None, &thumbs))
+            .draw(|frame| draw(frame, &app, None, &thumbs))
             .unwrap();
         let status = row(terminal.backend().buffer(), 9);
         assert!(status.starts_with("cups/  14 images, 1 folder"), "{status}");
@@ -809,7 +756,7 @@ mod tests {
             folders: 0,
         });
         terminal
-            .draw(|frame| draw(frame, &app, &mut ListState::default(), None, &thumbs))
+            .draw(|frame| draw(frame, &app, None, &thumbs))
             .unwrap();
         let buf = terminal.backend().buffer();
         assert!((0..9).any(|y| row(buf, y).contains("No images")));
@@ -818,7 +765,7 @@ mod tests {
         let mut empty = sample_app(&["../"]);
         empty.screen = app.screen;
         terminal
-            .draw(|frame| draw(frame, &empty, &mut ListState::default(), None, &thumbs))
+            .draw(|frame| draw(frame, &empty, None, &thumbs))
             .unwrap();
         let buf = terminal.backend().buffer();
         assert!((0..9).any(|y| row(buf, y).contains("No images in /images")));
@@ -856,7 +803,7 @@ mod tests {
             .insert("/images/a.png".into(), Thumb::Failed("Broken".into()));
         let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
         terminal
-            .draw(|frame| draw(frame, &app, &mut ListState::default(), None, &thumbs))
+            .draw(|frame| draw(frame, &app, None, &thumbs))
             .unwrap();
         let buf = terminal.backend().buffer();
         assert_eq!(row(buf, 0).trim_end(), "/images");
@@ -885,7 +832,7 @@ mod tests {
         );
         app.update(Action::Previous);
         terminal
-            .draw(|frame| draw(frame, &app, &mut ListState::default(), None, &thumbs))
+            .draw(|frame| draw(frame, &app, None, &thumbs))
             .unwrap();
         assert!(row(terminal.backend().buffer(), 29).starts_with("1/3  a.png  Broken"));
     }

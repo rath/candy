@@ -204,7 +204,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App, state: &State, shown: Option<vi
 mod tests {
     use super::*;
     use crate::browse::app::{Action, sample_app};
-    use ratatui::{Terminal, backend::TestBackend, widgets::ListState};
+    use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
     fn large_playback_fills_its_pane_without_covering_titles_or_controls() {
@@ -238,15 +238,7 @@ mod tests {
         };
         let mut terminal = Terminal::new(TestBackend::new(160, 64)).unwrap();
         terminal
-            .draw(|f| {
-                view::draw(
-                    f,
-                    &app,
-                    &mut ListState::default(),
-                    Some(shown),
-                    &super::super::grid::Thumbs::default(),
-                )
-            })
+            .draw(|f| view::draw(f, &app, Some(shown), &super::super::grid::Thumbs::default()))
             .unwrap();
         let buffer = terminal.backend().buffer();
         for y in 0..64 {
@@ -335,15 +327,7 @@ mod tests {
             state.paused = true;
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal
-                .draw(|f| {
-                    view::draw(
-                        f,
-                        &app,
-                        &mut ListState::default(),
-                        None,
-                        &super::super::grid::Thumbs::default(),
-                    )
-                })
+                .draw(|f| view::draw(f, &app, None, &super::super::grid::Thumbs::default()))
                 .unwrap();
             let buffer = terminal.backend().buffer();
             let text = (0..height)

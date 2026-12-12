@@ -92,6 +92,7 @@ pub(super) struct App {
     pub preview_error: Option<String>,
     pub notice: Option<String>,
     pub layout: Layout,
+    list_top: usize,
     /// The first tile row on screen.
     pub grid_top: usize,
     /// Scroll position while the keyboard reference covers the frame.
@@ -114,6 +115,7 @@ impl App {
             preview_error: None,
             notice: None,
             layout: Layout::List,
+            list_top: 0,
             grid_top: 0,
             help: None,
             loading_since: None,
@@ -162,6 +164,11 @@ impl App {
         Grid::new(self.screen)
     }
 
+    pub fn visible_entries(&self) -> Range<usize> {
+        let rows = usize::from(self.screen.rows.saturating_sub(2));
+        self.list_top..(self.list_top + rows).min(self.listing.entries.len())
+    }
+
     /// Tiles on screen.
     pub fn visible_tiles(&self) -> Range<usize> {
         let grid = self.grid();
@@ -178,16 +185,28 @@ impl App {
     }
 
     fn scroll(&mut self) {
-        let grid = self.grid();
-        let row = self.selected / grid.columns;
-        let rows = grid.rows.max(1);
-        if row < self.grid_top {
-            self.grid_top = row;
-        } else if row >= self.grid_top + rows {
-            self.grid_top = row + 1 - rows;
+        // The list and grid have different row counts and keep independent
+        // offsets. Fill spare rows above the selection after a resize or rescan.
+        fn top(previous: usize, selected: usize, rows: usize, total: usize) -> usize {
+            let rows = rows.max(1);
+            previous
+                .clamp((selected + 1).saturating_sub(rows), selected)
+                .min(total.saturating_sub(rows))
         }
-        let total = self.listing.entries.len().div_ceil(grid.columns);
-        self.grid_top = self.grid_top.min(total.saturating_sub(rows));
+        let total = self.listing.entries.len();
+        self.list_top = top(
+            self.list_top,
+            self.selected,
+            usize::from(self.screen.rows.saturating_sub(2)),
+            total,
+        );
+        let grid = self.grid();
+        self.grid_top = top(
+            self.grid_top,
+            self.selected / grid.columns,
+            grid.rows,
+            total.div_ceil(grid.columns),
+        );
     }
 
     fn request(&mut self) -> Vec<Effect> {
@@ -403,6 +422,7 @@ impl App {
                 self.listing = listing;
                 self.scans += 1;
                 self.viewer = false;
+                self.list_top = 0;
                 self.grid_top = 0;
                 return self.request();
             }
