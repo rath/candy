@@ -71,8 +71,9 @@ image application.
 
 ## Terminal workflow
 
-`candy photo.png` probes Kitty graphics support and displays a fitted preview
-when available. Otherwise it launches the editor. `candy edit photo.png`
+`candy photo.png` probes Kitty graphics support and fits the preview to the
+current pane, leaving up to three rows for the shell. If graphics are
+unavailable, Candy launches the editor. `candy edit photo.png`
 launches a detached editor and returns control to the shell immediately.
 Running `candy` without arguments in an interactive terminal opens an empty editor.
 
@@ -101,6 +102,10 @@ the editor and is removed after loading.
 candy --display gui photo.heic
 candy --display kitty photo.avif
 ```
+
+When using a subcommand, put it first. For the browser, use
+`candy browse --display kitty ~/Pictures`. Editing commands and `inspect`
+take their own file argument and reject `--display`.
 
 Inside tmux, previews travel through tmux passthrough, which needs
 `set -g allow-passthrough on` or `all`, and are placed with Kitty Unicode
@@ -138,21 +143,21 @@ candy ~/Pictures
 candy browse ~/Pictures/trip/photo42.heic
 ```
 
-The first command browses the current directory. A file argument to
-`candy browse` selects that file in its directory. The list starts with `../`,
-then visible folders, then visible image files and links to them, each group
-sorted by name with numbers in numeric order. The preview fits the available
-space at up to the image's original resolution. A selected folder previews its
-first image, and the status line counts its images and folders; for a file it
-shows the filename, format, oriented dimensions and file size. A damaged image
-displays its error in the preview pane and navigation continues.
+The first command browses the current directory. An image argument to
+`candy browse` selects that file in its directory. After the parent link
+(`../`), Candy lists visible folders, then supported image, video and audio
+files, including links. Each group sorts by name with numbers in numeric order.
+The preview fits the available space up to the image's original resolution.
+A selected folder previews its first image and shows image and folder counts.
+For an image, the status line shows its filename, format, oriented dimensions
+and file size. A damaged image displays its error in the preview pane and
+navigation continues.
 Previews that take more than 150 ms show a loading label. A damaged folder
 cover reports an error rather than looking empty; the folder still opens
 with Enter. Preview errors include an `r` retry hint.
 
-Tab switches to a grid of thumbnails, one tile per folder or image, sized to
-show at least two rows when the terminal is tall enough. Arrow keys move
-across and between rows. Enter shows the selected image large; Enter or Esc
+Tab switches to a grid with one tile per entry. Arrow keys move across and
+between rows. Enter opens the selected file in the viewer. Enter or Esc
 returns to the grid.
 
 | Key | Action |
@@ -161,25 +166,26 @@ returns to the grid.
 | → / ←, `l` / `h`, Space | Next / previous entry |
 | Page Down / Page Up | Move one page |
 | Home, `g` / End, `G` | First / last entry |
-| Enter | Open a folder, or show the selected image large and return |
+| Enter | Open a folder or file, or return from the viewer |
 | Backspace | Open the parent folder |
-| Tab | Switch between the list and the grid |
+| Tab or Shift+Tab | Switch between the list and the grid |
 | `e` | Open the selected image in Candy.app and keep browsing |
 | `r` | Rescan the folder and refresh its previews |
 | `?` | Show keyboard help; scroll with arrows or Page Up/Down, close with `?` or Esc |
 | Esc | Return from the large image or the grid, or quit from the list |
 | `q`, Ctrl-C | Quit |
 
-The status line always keeps help and quit hints visible, shortening filenames
-in the middle and reducing metadata when space is limited. Help preserves the
-selected image and view; `q` and Ctrl-C also quit directly from help.
+In a narrow pane, the status line prioritizes retry, help and quit hints.
+Long filenames shorten in the middle without splitting emoji or combining
+characters. Help preserves the selection and view. `q` and Ctrl-C also quit
+directly from help.
 
-The large image skips folders, so arrow keys flip through images only.
+The viewer skips folders. Moving to a video or audio file starts playback.
 Leaving a folder selects it in its parent. Below 60 columns the list fills
 the width and omits the side preview; Enter opens the selected image in the
 viewer, and Esc returns to the list. Resizing keeps the current view and
-selection. The viewer keeps the directory title visible. The browser shows
-the first image or frame of each file. Use the editor for changes.
+selection. The viewer keeps the directory title visible. For images with
+multiple frames, Candy shows the first frame.
 
 ### Video and audio playback
 
@@ -205,12 +211,15 @@ immediately. Esc stops playback and returns to that file's directory list.
 | Space | Pause/resume, or replay a finished file |
 | ← / →, `h` / `l` | Seek backward/forward 5 seconds |
 | Home, `g` | Return to the beginning, preserving pause |
-| `r` | Restart or retry playback |
-| `m` | Mute/unmute |
+| `r` | Reopen the file and restart playback, even after a stall |
+| `m` | Mute or unmute for this browser session |
 | ↑ / ↓, `k` / `j` | Open the previous/next file |
 | Enter / Esc | Stop and return to the list or grid |
 | `?` | Show help while playback continues |
 | `q`, Ctrl-C | Stop and quit |
+
+Mute stays in effect across file changes, retries and returns to the list
+or grid. A new browser session starts with sound enabled.
 
 Video fills the available playback area while preserving its aspect ratio.
 Playback keeps the original pixel dimensions after rotation and outputs 12 fps;
@@ -237,7 +246,8 @@ the tmux client. Use `candy browse --display kitty` to try another terminal.
 Local tmux uploads wait up to 500 ms for file consumption and retry once.
 You can keep navigating or quit while a transfer is pending. Under heavy
 output load tmux can also discard graphics commands. The browser draws from a
-pool of 240 image IDs and repeats the cleanup of every ID it used on exit.
+pool of 240 image IDs, reserving two for viewer updates and keeping at most
+238 grid thumbnails. It repeats the cleanup of every ID it used on exit.
 Over SSH, a dropped inline upload can leave a blank preview. Press `r` to
 send it again. Normal exit restores the shell screen and terminal mode.
 SIGTERM and SIGHUP can leave the terminal in raw mode.
@@ -296,9 +306,14 @@ image occupies 500 logical points on a 2× Retina display). Fit never enlarges
 images beyond that size; manual zoom ranges from 1% to 1600%. A new window sizes
 itself to show its first image at Actual Size, or as large as the screen allows.
 
-OCR boxes are locked while detection runs. Other tools remain available; editing
-the image discards the old detection result. During quit confirmation all
-documents are locked; cancellation restores interaction and opens queued files.
+In Resize, Keep ratio updates the other dimension as you type. Turning it
+back on uses the last dimension you edited.
+
+OCR boxes are locked while detection runs. Other tools remain available, and
+detected boxes leave your selection intact. A successful edit discards results
+for the previous image. If the edit fails, Candy keeps the matching boxes.
+During quit confirmation all documents are locked. Canceling restores
+interaction and opens queued files.
 
 Text detection finds candidate bounds without transcribing the words. It uses
 Vision's text-region detector with full-resolution pixels supplied directly,
@@ -327,18 +342,19 @@ candy resize photo.png --width 1200 -o photo.webp --webp-mode lossy --quality 80
 candy rotate photo.heic --cw -o rotated.heic --quality 90
 ```
 
-One resize dimension preserves the aspect ratio; providing both sets the exact
-size. `rotate` turns a quarter turn clockwise (`--cw`) or counterclockwise
-(`--ccw`). Use `--force` to replace an existing output; it never permits overwriting
-the input. `--in-place` is the one way to change the input: the result is
-re-encoded in the file's own format and swapped in atomically, keeping the
-file's permissions and following a symlink to the file it points at. Candy
-refuses in-place edits when Image I/O reports multiple images or frames, or
-when the target extension cannot preserve the source format. Use `-o` to
-export the first frame or convert to another format. Metadata
-such as EXIF is not carried over, and lossy formats are recompressed, so prefer
-`-o` when the original matters. Run `candy --help` or `candy <command> --help`
-for details.
+Resize dimensions must be positive. Specify one to preserve the aspect ratio
+or both to set the exact size. `rotate` turns a quarter turn clockwise (`--cw`)
+or counterclockwise (`--ccw`). For `flatten`, use six hexadecimal digits for
+`--background`, optionally prefixed with `#`.
+
+Use `--force` to replace an existing output. Only `--in-place` can replace
+the input. Candy follows symlinks to the target file. In-place edits require
+Image I/O to report a single image or frame and the target extension to
+support saving in the original format. Candy replaces the file atomically
+and keeps its permissions. Use `-o` to edit the first frame of an animation,
+convert formats, or keep the original. Re-encoding removes metadata such as
+EXIF and recompresses lossy formats. Run `candy --help` or
+`candy <command> --help` for details.
 
 All CLI editing commands accept `--quality <1–100>` for JPEG, lossy WebP,
 HEIC, AVIF and JPEG 2000. WebP defaults to lossless; select
@@ -349,13 +365,15 @@ does not select WebP lossless compression.
 HEIC and AVIF quality 100 map to Image I/O quality 0.999 to avoid native
 encoder failures at exactly 1.0 on some macOS versions and hardware.
 
-`candy inspect photo.heic` reads the stored format, dimensions, EXIF
-orientation, color model, bit depth, alpha, color profile and DPI from the
-file's headers, then reports statistics of the pixels Candy would edit (8-bit
-sRGB after orientation): opaque, translucent and transparent counts, the
-alpha-weighted average color and the number of distinct colors. `--json`
-prints the same report as one JSON object; `pixels` is `null` and
-`pixels_error` explains why when the image cannot be decoded.
+`candy inspect photo.heic` reads the file once for both metadata and pixel
+statistics. It reports the stored format, dimensions, frame count, EXIF
+orientation, color model, bit depth, alpha, color profile and DPI. For the
+8-bit sRGB pixels Candy would edit after orientation, it counts opaque,
+translucent and transparent pixels, calculates the alpha-weighted average
+color and counts distinct visible RGB values. The terminal report replaces
+control characters in filenames and metadata. `--json` preserves the original
+values. If headers are readable but decoding fails, the JSON report
+sets `pixels` to `null` and gives the reason in `pixels_error`.
 
 ## Formats and current limits
 
@@ -377,16 +395,18 @@ megapixels. The GUI preview is limited to 4096 pixels per side; edits and saves 
 Encoded files and stdin are limited to 512 MiB. SVG/SVGZ input and the total
 decoded XML of the document and its referenced or embedded SVGs are limited to
 32 MiB; excessive input is rejected before decoding or saving.
-Lossy WebP additionally limits each side to 16,383 pixels. Its encoder is
-included in the app and CLI; no external encoder installation is needed.
+Export limits per side are 65,535 pixels for JPEG, GIF and TGA, 16,384 for
+lossless WebP and 16,383 for lossy WebP. The app and CLI include both WebP
+encoders.
 
 SVG files are rendered with the bundled resvg at their own size, enlarged so
 the longer side is at least 1024 pixels and reduced to fit the pixel limit, with
 transparency preserved. Text uses the fonts installed on your Mac. Nested SVG
 `<image>` references resolve against the file's directory; embedded or linked
 raster images (PNG, JPEG, GIF, WebP) inside an SVG are skipped to keep the
-binaries small. `candy inspect` reports the rendered size. Edited SVGs save in a
-raster format; Candy does not write SVG.
+binaries small. The browser renders SVG previews directly at thumbnail or
+viewer size. `candy inspect` reports the full editing dimensions. Save edited
+SVGs in a raster format.
 
 This version has no layers, animation editing, cloud services or LLM integration.
 Text detection runs locally and sends no image data to a service. Detection quality and
