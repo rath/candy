@@ -221,6 +221,12 @@ final class CanvasView: NSView {
     followsPin = true
     changed()
   }
+  func receiveTextRegions(_ boxes: [PixelRect]) {
+    // Vision may finish while another tool is dragging. Cancelling that drag
+    // should undo only the gesture, keeping the new text regions in both states.
+    if drag != nil { prior = Regions(selection: prior.selection, boxes: boxes) }
+    regions = Regions(selection: regions.selection, boxes: boxes)
+  }
   func clearTextRegions() {
     guard enabled, tool == .text, !regions.boxes.isEmpty else { return }
     cancel()

@@ -106,28 +106,6 @@ extension SessionTests {
     }
     Issue.record("Document operation did not finish")
   }
-  private func mouse(_ type: NSEvent.EventType, _ canvas: CanvasView, at pixel: CGPoint) throws {
-    let point = canvas.convert(canvas.transform.screen(pixel), to: nil)
-    let event = try #require(
-      NSEvent.mouseEvent(
-        with: type, location: point, modifierFlags: [], timestamp: 0,
-        windowNumber: canvas.window?.windowNumber ?? 0, context: nil, eventNumber: 0,
-        clickCount: 1, pressure: 1))
-    switch type {
-    case .leftMouseDown: canvas.mouseDown(with: event)
-    case .leftMouseDragged: canvas.mouseDragged(with: event)
-    case .leftMouseUp: canvas.mouseUp(with: event)
-    default: canvas.mouseMoved(with: event)
-    }
-  }
-  private func key(_ code: UInt16, _ canvas: CanvasView, shift: Bool = false) throws {
-    let event = try #require(
-      NSEvent.keyEvent(
-        with: .keyDown, location: .zero, modifierFlags: shift ? .shift : [], timestamp: 0,
-        windowNumber: canvas.window?.windowNumber ?? 0, context: nil, characters: "",
-        charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))
-    canvas.keyDown(with: event)
-  }
   private func eyedropperCanvas() throws -> (CanvasView, LoupeView, URL) {
     let folder = try makeImage(width: 300, height: 200, color: positional)
     let rendered = try RustDocument.open(folder.appendingPathComponent("colors.png")).render()

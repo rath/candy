@@ -84,7 +84,7 @@ final class EditorWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     buildContent()
     configureOptions()
     session.onChange = { [weak self] in self?.refresh() }
-    session.onRegions = { [weak self] regions in self?.canvas.regions = Regions(boxes: regions) }
+    session.onRegions = { [weak self] regions in self?.canvas.receiveTextRegions(regions) }
     canvas.onChange = { [weak self] in self?.refreshStatus() }
     canvas.onClearTextRegions = { [weak self] in
       guard let self else { return }
