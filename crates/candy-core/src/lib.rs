@@ -108,12 +108,49 @@ pub enum Rotation {
     CounterClockwise,
 }
 
-/// Convert straight RGBA to the premultiplied layout used by filters and AppKit.
+/// Convert straight RGBA to the premultiplied layout used by AppKit.
 pub fn premultiply(image: &mut RgbaImage) {
     for p in image.pixels_mut() {
         for c in 0..3 {
             p[c] = ((u16::from(p[c]) * u16::from(p[3]) + 127) / 255) as u8;
         }
+    }
+}
+
+/// Premultiply on demand so even very low alpha retains all eight color bits
+/// without allocating a 16-bit copy of the entire source. All four channels
+/// use the same scale (0 through 255²).
+struct ResizeSource<'a> {
+    image: &'a RgbaImage,
+    transpose: bool,
+}
+
+impl<'a> ResizeSource<'a> {
+    fn new(image: &'a RgbaImage, width: u32, height: u32) -> Self {
+        // imageops resizes vertically first, allocating image.width × height
+        // RGBA floats. Shrink first when the other axis grows so the
+        // intermediate stays within the validated pixel limit.
+        Self {
+            image,
+            transpose: width < image.width() && height > image.height(),
+        }
+    }
+
+    fn axes(&self, x: u32, y: u32) -> (u32, u32) {
+        if self.transpose { (y, x) } else { (x, y) }
+    }
+}
+
+impl image::GenericImageView for ResizeSource<'_> {
+    type Pixel = Rgba<u16>;
+
+    fn dimensions(&self) -> (u32, u32) {
+        self.axes(self.image.width(), self.image.height())
+    }
+
+    fn get_pixel(&self, x: u32, y: u32) -> Self::Pixel {
+        let Rgba([r, g, b, a]) = self.image[self.axes(x, y)];
+        Rgba([r, g, b, 255].map(|c| u16::from(c) * u16::from(a)))
     }
 }
 
@@ -123,23 +160,27 @@ fn resize_rgba(
     height: u32,
     filter: imageops::FilterType,
 ) -> Result<RgbaImage> {
+    validate_dimensions(input.width(), input.height())?;
     validate_dimensions(width, height)?;
     if input.dimensions() == (width, height) {
         return Ok(input.clone());
     }
-    let mut premultiplied = input.clone();
-    premultiply(&mut premultiplied);
-    let mut out = imageops::resize(&premultiplied, width, height, filter);
-    for p in out.pixels_mut() {
-        for c in 0..3 {
-            p[c] = if p[3] == 0 {
-                0
-            } else {
-                (u32::from(p[c]) * 255 / u32::from(p[3])).min(255) as u8
-            };
-        }
+    let source = ResizeSource::new(input, width, height);
+    if !source.transpose && input.pixels().all(|p| p[3] == 255) {
+        return Ok(imageops::resize(input, width, height, filter));
     }
-    Ok(out)
+    let (w, h) = source.axes(width, height);
+    let resized = imageops::resize(&source, w, h, filter);
+    Ok(RgbaImage::from_fn(width, height, |x, y| {
+        let Rgba([r, g, b, a]) = resized[source.axes(x, y)];
+        let a = u32::from(a);
+        let alpha = ((a + 127) / 255).min(255) as u8;
+        if alpha == 0 {
+            return Rgba([0; 4]);
+        }
+        let straight = |c| ((u32::from(c) * 255 + a / 2) / a).min(255) as u8;
+        Rgba([straight(r), straight(g), straight(b), alpha])
+    }))
 }
 
 /// Fit a straight-alpha preview within both bounds without enlarging the image.
@@ -728,6 +769,44 @@ mod tests {
             .unwrap(),
             low_alpha
         );
+    }
+
+    #[test]
+    fn resampling_preserves_uniform_translucent_colors() {
+        for alpha in [1, 2, 43, 128, 254, 255] {
+            let color = Rgba([128, 64, 32, alpha]);
+            let image = RgbaImage::from_pixel(7, 5, color);
+            for resized in [
+                preview(&image, 3, 3).unwrap(),
+                apply(
+                    &image,
+                    &Operation::Resize {
+                        width: 11,
+                        height: 9,
+                    },
+                )
+                .unwrap(),
+            ] {
+                for p in resized.pixels() {
+                    assert_eq!(p, &color);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn changing_aspect_ratio_shrinks_first_and_preserves_both_axes() {
+        let image = RgbaImage::from_fn(1024, 3, |x, y| {
+            Rgba([(x / 4) as u8, (y * 120) as u8, 64, 128])
+        });
+        let source = ResizeSource::new(&image, 3, 1024);
+        assert_eq!(source.width() * source.axes(3, 1024).1, 9);
+        let resized = resize_preview(&image, 3, 1024).unwrap();
+        assert_eq!(resized.dimensions(), (3, 1024));
+        assert!(resized[(0, 0)][0] < 64 && resized[(2, 0)][0] > 192);
+        assert_eq!(resized[(0, 0)][1], 0);
+        assert_eq!(resized[(0, 1023)][1], 240);
+        assert!(resized.pixels().all(|p| p[2] == 64 && p[3] == 128));
     }
 
     #[test]
