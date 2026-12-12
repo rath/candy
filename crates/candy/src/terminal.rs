@@ -19,6 +19,14 @@ const FILE_TRANSFER_TIMEOUT: Duration = Duration::from_secs(2);
 /// Indexed foregrounds 16 through 255 can carry a placeholder ID.
 pub(crate) const IMAGE_ID_COUNT: usize = 240;
 
+/// Keep filenames, metadata and diagnostics on one terminal line. File I/O
+/// and structured output continue to use the original strings.
+pub(crate) fn display_text(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { '\u{fffd}' } else { c })
+        .collect()
+}
+
 struct TerminalGuard {
     fd: libc::c_int,
     termios: libc::termios,

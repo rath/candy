@@ -17,6 +17,30 @@ fn run(args: &[&str], input: &Path, output: &Path) -> Output {
 }
 
 #[test]
+fn control_characters_are_only_replaced_in_human_readable_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("한글\n画像\x1b.png");
+    let inspect = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_candy"));
+        cmd.arg("inspect").arg(&path);
+        cmd
+    };
+    let missing = inspect().output().unwrap();
+    assert!(!missing.status.success());
+    let saved = run(&["resize", "--width", "12"], &source(), &path);
+    assert!(saved.status.success());
+    let json = inspect().arg("--json").output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(report["path"], path.to_str().unwrap());
+    let text = inspect().output().unwrap();
+    assert!(text.status.success());
+    for output in [missing.stderr, saved.stderr, text.stdout] {
+        assert!(!output.contains(&0x1b));
+        assert!(String::from_utf8_lossy(&output).contains("한글\u{fffd}画像\u{fffd}.png"));
+    }
+}
+
+#[test]
 fn inspect_reports_oriented_pixels_and_handles_a_closed_pipe() {
     let path = source().with_file_name("orientation6.jpg");
     let mut command = Command::new(env!("CARGO_BIN_EXE_candy"));

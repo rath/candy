@@ -1,9 +1,9 @@
 use super::{
     app::{App, Info, Screen},
     grid::{self, Thumb, Thumbs},
-    listing::{Kind, display_text},
+    listing::Kind,
 };
-use crate::terminal::{self, DIACRITICS};
+use crate::terminal::{self, DIACRITICS, display_text};
 use ratatui::{
     Frame,
     layout::Rect,

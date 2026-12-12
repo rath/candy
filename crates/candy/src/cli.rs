@@ -321,7 +321,13 @@ fn edit(
     candy_macos::save_with_options(&result, &output, overwrite, options)?;
     eprintln!(
         "Saved {} ({} × {})",
-        files.output.as_deref().unwrap_or(&files.path).display(),
+        crate::terminal::display_text(
+            &files
+                .output
+                .as_deref()
+                .unwrap_or(&files.path)
+                .to_string_lossy()
+        ),
         result.width(),
         result.height()
     );

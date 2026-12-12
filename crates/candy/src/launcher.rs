@@ -141,15 +141,9 @@ fn open_command() -> Result<Command> {
 }
 
 fn run_open(mut command: Command) -> Result<()> {
-    let status = command
-        .status()
-        .context("Cannot contact macOS LaunchServices")?;
-    if !status.success() {
-        bail!(
-            "Cannot launch Candy.app. Build it with scripts/build-app.sh, install it in Applications, or set CANDY_APP to its path. cargo install installs only the CLI."
-        );
-    }
-    Ok(())
+    captured_output(&mut command).context(
+        "Cannot launch Candy.app. Build it with scripts/build-app.sh, install it in Applications, or set CANDY_APP to its path. cargo install installs only the CLI."
+    )
 }
 
 #[cfg(test)]
