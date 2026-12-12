@@ -622,6 +622,23 @@ pub fn save_atomic_with_options(
     let extension = extension(path);
     let format = export_format(&extension).context("Save as PNG, JPEG, WebP, GIF or TGA")?;
     options.validate(&extension)?;
+    validate_dimensions(image.width(), image.height())?;
+    let side_limit = match format {
+        ImageFormat::Jpeg => Some(("JPEG", 65_535)),
+        ImageFormat::Gif => Some(("GIF", 65_535)),
+        ImageFormat::Tga => Some(("TGA", 65_535)),
+        ImageFormat::WebP if options.webp_mode == Some(WebpMode::Lossy) => {
+            Some(("Lossy WebP", 16_383))
+        }
+        ImageFormat::WebP => Some(("Lossless WebP", 16_384)),
+        _ => None,
+    };
+    if let Some((name, limit)) = side_limit {
+        ensure!(
+            image.width().max(image.height()) <= limit,
+            "{name} dimensions must not exceed {limit} pixels per side"
+        );
+    }
     write_atomic(path, overwrite, |file| encode(image, format, file, options))
 }
 
@@ -671,11 +688,6 @@ fn encode(
                 .encode_image(&rgb)?;
         }
         ImageFormat::WebP if options.webp_mode == Some(WebpMode::Lossy) => {
-            validate_dimensions(image.width(), image.height())?;
-            ensure!(
-                image.width() <= 16_383 && image.height() <= 16_383,
-                "Lossy WebP dimensions must not exceed 16383 pixels per side"
-            );
             let bytes = webp::Encoder::from_rgba(image.as_raw(), image.width(), image.height())
                 .encode_simple(false, f32::from(options.quality_for("webp")))
                 .map_err(|error| anyhow::anyhow!("WebP encoding failed: {error:?}"))?;

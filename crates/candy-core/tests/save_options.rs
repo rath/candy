@@ -197,3 +197,46 @@ fn invalid_options_and_encoder_failures_preserve_existing_output() {
     assert_eq!(std::fs::read(&path).unwrap(), b"existing output");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), count);
 }
+
+#[test]
+fn single_pixels_roundtrip_and_empty_exports_preserve_the_destination() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = RgbaImage::from_pixel(1, 1, Rgba([128, 64, 32, 255]));
+    for ext in ["gif", "png", "jpg", "tga", "webp"] {
+        let path = dir.path().join(format!("pixel.{ext}"));
+        save_atomic(&image, &path, false).unwrap();
+        assert_eq!(
+            image::open(&path).unwrap().into_rgba8().dimensions(),
+            (1, 1)
+        );
+        let original = std::fs::read(&path).unwrap();
+        for (w, h) in [(1, 0), (0, 1)] {
+            assert!(
+                save_atomic(&RgbaImage::new(w, h), &path, true).is_err(),
+                "{ext} accepted {w}x{h}"
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+        }
+    }
+}
+
+#[test]
+fn format_limits_are_reported_for_either_axis() {
+    let dir = tempfile::tempdir().unwrap();
+    for (ext, limit) in [
+        ("jpg", 65535),
+        ("gif", 65535),
+        ("tga", 65535),
+        ("webp", 16384),
+    ] {
+        let path = dir.path().join(format!("large.{ext}"));
+        for (w, h) in [(1, limit + 1), (limit + 1, 1)] {
+            let error = save_atomic(&RgbaImage::new(w, h), &path, false).unwrap_err();
+            assert!(
+                error.to_string().contains(&limit.to_string()),
+                "{ext}: {error:#}"
+            );
+            assert!(!path.exists());
+        }
+    }
+}
