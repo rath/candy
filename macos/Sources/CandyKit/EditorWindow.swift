@@ -36,12 +36,7 @@ final class EditorWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   private var swatch: SwatchView?
   private var hexButton: NSButton?
   private var rgbButton: NSButton?
-  var interactionBlocked = false {
-    didSet {
-      if interactionBlocked { canvas.cancel() }
-      refresh()
-    }
-  }
+  var interactionBlocked = false { didSet { refresh() } }
   private var documentActionsEnabled: Bool { session.ready && !prompting && !interactionBlocked }
   private var regionActionsEnabled: Bool {
     documentActionsEnabled && !(tool == .text && session.detecting)
@@ -52,7 +47,6 @@ final class EditorWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   private var shownSize = CGSize.zero
   private var userSized = false
   private var showWhenLoaded = false
-  private var observedGeneration: UInt64 = 0
 
   init() {
     let window = NSWindow(
@@ -590,7 +584,10 @@ final class EditorWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     session.invalidate()
     onClosed?()
   }
-  func windowDidResignKey(_ notification: Notification) { canvas.forgetPointer() }
+  func windowDidResignKey(_ notification: Notification) {
+    canvas.cancelInteraction()
+    canvas.forgetPointer()
+  }
   func windowDidResize(_ notification: Notification) {
     canvas.needsDisplay = true
     refreshStatus()
@@ -656,10 +653,6 @@ final class EditorWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     empty.isHidden = session.image != nil || session.busy
     tools.isEnabled = !session.busy && !prompting && !interactionBlocked && session.state != nil
     canvas.enabled = regionActionsEnabled
-    if observedGeneration != session.generation {
-      observedGeneration = session.generation
-      canvas.cancel()
-    }
     if let state = session.state, shownRevision != state.revision {
       shownRevision = state.revision
       canvas.image = session.image

@@ -60,4 +60,54 @@ extension SessionTests {
     editor.selectTool(.text)
     #expect(canvas.regions.boxes == boxes && canvas.regions.active == nil)
   }
+
+  @Test func escapeRestoresPanAndLosingFocusReleasesSpace() throws {
+    let editor = try loadedEditor()
+    defer { editor.session.invalidate() }
+    let canvas = editor.canvas
+    let start = CGPoint(x: 150, y: 100)
+    let end = CGPoint(x: 400, y: 200)
+    let original = CGPoint(x: 8, y: -12)
+    canvas.pan = original
+    try key(49, canvas)
+    try mouse(.leftMouseDown, canvas, at: start)
+    try mouse(.leftMouseDragged, canvas, at: end)
+    #expect(canvas.pan != original)
+    try key(53, canvas)
+    #expect(canvas.pan == original)
+    try mouse(.leftMouseUp, canvas, at: start)
+
+    // Space can be released while another window owns the keyboard.
+    editor.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+    try mouse(.leftMouseDown, canvas, at: start)
+    try mouse(.leftMouseDragged, canvas, at: end)
+    try mouse(.leftMouseUp, canvas, at: end)
+    #expect(canvas.pan == original)
+    #expect(canvas.regions.selection != nil)
+  }
+
+  @Test func lockingTheCanvasCancelsDragsAndBlocksZoomUntilUnlocked() throws {
+    let editor = try loadedEditor()
+    defer { editor.session.invalidate() }
+    let canvas = editor.canvas
+    editor.selectTool(.highlight)
+    var committed = false
+    canvas.onStroke = { _ in committed = true }
+    let position = CGPoint(x: 100, y: 100)
+    try mouse(.leftMouseDown, canvas, at: position)
+    canvas.enabled = false
+    try mouse(.leftMouseUp, canvas, at: position)
+    #expect(!committed)
+
+    let event = try #require(
+      CGEvent(
+        scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+        wheel1: 12, wheel2: 0, wheel3: 0))
+    let scroll = try #require(NSEvent(cgEvent: event))
+    canvas.scrollWheel(with: scroll)
+    #expect(canvas.zoom == nil && canvas.pan == .zero)
+    canvas.enabled = true
+    canvas.scrollWheel(with: scroll)
+    #expect(canvas.zoom != nil)
+  }
 }

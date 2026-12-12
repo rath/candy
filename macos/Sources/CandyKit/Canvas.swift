@@ -83,7 +83,13 @@ final class CanvasView: NSView {
       window?.invalidateCursorRects(for: self)
     }
   }
-  var enabled = true { didSet { if enabled != oldValue { refreshProbe() } } }
+  var enabled = true {
+    didSet {
+      guard enabled != oldValue else { return }
+      if !enabled { cancelInteraction() }
+      refreshProbe()
+    }
+  }
   var regions = Regions() {
     didSet {
       needsDisplay = true
@@ -107,7 +113,9 @@ final class CanvasView: NSView {
   private var followsPin = false
   private let loupe = LoupeView()
   private var prior = Regions()
-  private var space = false
+  private var space = false {
+    didSet { if space != oldValue { window?.invalidateCursorRects(for: self) } }
+  }
   private var tracking: NSTrackingArea?
   private enum Drag {
     case new(CGPoint)
@@ -160,11 +168,17 @@ final class CanvasView: NSView {
   }
   func cancel() {
     if drag != nil {
+      if case .pan(_, let original) = drag { pan = original }
       pin = priorPin
       regions = prior
     }
     drag = nil
     needsDisplay = true
+  }
+  /// A lock or focus change can take our mouse-up and Space key-up events with it.
+  func cancelInteraction() {
+    space = false
+    cancel()
   }
   private func changed() {
     refreshProbe()
@@ -200,8 +214,9 @@ final class CanvasView: NSView {
   }
   /// The pointer left the canvas, or its window stopped being key.
   func forgetPointer() {
-    guard pointer != nil else { return }
+    guard pointer != nil || followsPin else { return }
     pointer = nil
+    followsPin = false
     if tool == .eyedropper { changed() }
   }
   private func track(_ event: NSEvent) {
@@ -403,6 +418,7 @@ final class CanvasView: NSView {
     }
   }
   override func mouseDragged(with event: NSEvent) {
+    guard enabled, drag != nil else { return }
     let screen = convert(event.locationInWindow, from: nil)
     let p = transform.image(screen)
     pointer = screen
@@ -440,8 +456,7 @@ final class CanvasView: NSView {
       return
     }
     if event.keyCode == 49 {
-      space = true
-      window?.invalidateCursorRects(for: self)
+      if enabled { space = true }
       return
     }
     if enabled, tool == .text, [51, 117].contains(event.keyCode) {
@@ -463,18 +478,16 @@ final class CanvasView: NSView {
   override func keyUp(with event: NSEvent) {
     if event.keyCode == 49 {
       space = false
-      window?.invalidateCursorRects(for: self)
     } else {
       super.keyUp(with: event)
     }
   }
   override func resignFirstResponder() -> Bool {
-    space = false
-    cancel()
+    cancelInteraction()
     return super.resignFirstResponder()
   }
   private func magnify(_ factor: CGFloat, at screen: CGPoint) {
-    guard image != nil else { return }
+    guard enabled, image != nil else { return }
     let before = transform.image(screen)
     zoom = min(16, max(0.01, (zoom ?? CGFloat(zoomPercent) / 100) * factor))
     let after = transform.screen(before)

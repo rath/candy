@@ -192,6 +192,8 @@ extension SessionTests {
     #expect(canvas.sample?.color == positional(149, 91))
     let pinCenter = canvas.transform.screen(CGPoint(x: 149.5, y: 91.5))
     #expect(loupe.frame.origin == LoupeView.origin(near: pinCenter, in: canvas.bounds))
+    canvas.forgetPointer()
+    #expect(loupe.isHidden && canvas.pin == PixelPoint(x: 149, y: 91))
     // Moving the pointer takes the loupe back.
     try mouse(.mouseMoved, canvas, at: CGPoint(x: 10.5, y: 10.5))
     #expect(loupe.pixels[loupe.pixels.count / 2] == positional(10, 10))
