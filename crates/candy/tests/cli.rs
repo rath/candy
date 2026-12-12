@@ -17,6 +17,28 @@ fn run(args: &[&str], input: &Path, output: &Path) -> Output {
 }
 
 #[test]
+fn parse_errors_keep_control_characters_out_of_diagnostics() {
+    for args in [
+        ["inspect", "first.png", "나폴리\r\n\x1b[92mCapri.png"],
+        ["resize", "--width", "나폴리\r\n\x1b[92mCapri.png"],
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_candy"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty());
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert!(
+            error.contains("나폴리\u{fffd}\u{fffd}\u{fffd}[92mCapri.png"),
+            "{error:?}"
+        );
+        assert!(!error.contains(['\r', '\x1b']));
+        assert!(error.contains("For more information"));
+    }
+}
+
+#[test]
 fn control_characters_are_only_replaced_in_human_readable_output() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("한글\n画像\x1b.png");
