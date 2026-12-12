@@ -208,6 +208,46 @@ extension SessionTests {
         characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
     canvas.keyDown(with: event)
   }
+  @Test func keepRatioUsesTheLastEditedDimensionWithoutRoundingItTwice() async throws {
+    _ = NSApplication.shared
+    let editor = EditorWindow()
+    defer { editor.session.invalidate() }
+    editor.session.load(fixture)
+    try await settled(editor.session)
+    editor.selectTool(.resize)
+    func fields(in view: NSView) -> [NSTextField] {
+      if let field = view as? NSTextField, field.isEditable { return [field] }
+      return view.subviews.flatMap { fields(in: $0) }
+    }
+    let inputs = fields(in: try #require(editor.window?.contentView))
+    let width = try #require(inputs.first { $0.integerValue == 1000 })
+    let height = try #require(inputs.first { $0.integerValue == 660 })
+    let ratio = try button(localized("Keep ratio"), in: editor)
+    func enter(_ value: String, in field: NSTextField) {
+      field.stringValue = value
+      field.delegate?.controlTextDidChange?(
+        Notification(name: NSControl.textDidChangeNotification, object: field))
+    }
+    enter("334", in: width)
+    #expect(height.integerValue == 220)
+    // Tabbing through the rounded height must not turn 334 into 333.
+    height.delegate?.controlTextDidEndEditing?(
+      Notification(name: NSControl.textDidEndEditingNotification, object: height))
+    #expect(width.integerValue == 334)
+    ratio.performClick(nil)
+    enter("198", in: height)
+    #expect(width.integerValue == 334)
+    ratio.performClick(nil)
+    #expect(width.integerValue == 300 && height.integerValue == 198)
+    ratio.performClick(nil)
+    enter("200", in: width)
+    #expect(height.integerValue == 198)
+    ratio.performClick(nil)
+    #expect(height.integerValue == 132)
+    try button(localized("Apply resize"), in: editor).performClick(nil)
+    try await settled(editor.session)
+    #expect(editor.session.state?.size == CGSize(width: 200, height: 132))
+  }
   @Test(arguments: [false, true])
   func cancellingTextRegionsPreservesPixelsAndHistory(usingEscape: Bool) throws {
     _ = NSApplication.shared

@@ -28,6 +28,7 @@ final class EditorWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   private var background = NSColor.white
   private var widthField: NSTextField?
   private var heightField: NSTextField?
+  private weak var editedDimension: NSTextField?
   private var ratio: NSButton?
   private var colorWell: NSColorWell?
   private var slider: NSSlider?
@@ -247,8 +248,6 @@ final class EditorWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     let f = NSTextField(string: String(value))
     f.widthAnchor.constraint(equalToConstant: 76).isActive = true
     f.delegate = self
-    f.target = self
-    f.action = #selector(sizeChanged(_:))
     f.setAccessibilityLabel(title)
     options.addArrangedSubview(f)
     return f
@@ -262,6 +261,7 @@ final class EditorWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     sliderValues = []
     widthField = nil
     heightField = nil
+    editedDimension = nil
     ratio = nil
     colorWell = nil
     slider = nil
@@ -308,7 +308,8 @@ final class EditorWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
       widthField = field(session.state?.width ?? 1, title: localized("Width in pixels"))
       label(localized("Height"))
       heightField = field(session.state?.height ?? 1, title: localized("Height in pixels"))
-      let r = NSButton(checkboxWithTitle: localized("Keep ratio"), target: nil, action: nil)
+      let r = NSButton(
+        checkboxWithTitle: localized("Keep ratio"), target: self, action: #selector(updateRatio))
       r.state = .on
       options.addArrangedSubview(r)
       ratio = r
@@ -389,20 +390,26 @@ final class EditorWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
       brushChanged()
     }
   }
-  @objc private func sizeChanged(_ sender: NSTextField) {
-    guard ratio?.state == .on, let state = session.state, let value = UInt32(sender.stringValue),
-      value > 0, value <= 65535
+  func controlTextDidChange(_ notification: Notification) {
+    guard let field = notification.object as? NSTextField,
+      field === widthField || field === heightField
     else { return }
-    if sender === widthField {
+    editedDimension = field
+    updateRatio()
+  }
+  /// Use the last actual edit when re-enabling Keep ratio. Merely tabbing through
+  /// the rounded result must never feed it back into the user's original value.
+  @objc private func updateRatio() {
+    guard ratio?.state == .on, let state = session.state, let editedDimension,
+      let value = UInt32(editedDimension.stringValue), value > 0, value <= 65535
+    else { return }
+    if editedDimension === widthField {
       heightField?.stringValue = String(
         max(1, Int((Double(value) * Double(state.height) / Double(state.width)).rounded())))
     } else {
       widthField?.stringValue = String(
         max(1, Int((Double(value) * Double(state.width) / Double(state.height)).rounded())))
     }
-  }
-  func controlTextDidEndEditing(_ notification: Notification) {
-    if let field = notification.object as? NSTextField { sizeChanged(field) }
   }
   @objc private func applyTool() {
     guard regionActionsEnabled else { return }
@@ -664,6 +671,7 @@ final class EditorWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
         shownSize = state.size
         canvas.fit()
         if first { fitWindow(to: state.size) }
+        editedDimension = nil
         widthField?.stringValue = String(state.width)
         heightField?.stringValue = String(state.height)
       }
