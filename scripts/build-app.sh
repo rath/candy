@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-candy_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+candy_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$candy_root"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 candy_version=$(cargo pkgid -p candy)
@@ -86,13 +86,17 @@ plutil -lint "$candy_app/Contents/Info.plist"
 for candy_binary in "$candy_app/Contents/MacOS/Candy" "$candy_app/Contents/Helpers/candy"; do
     candy_rpaths=$(otool -l "$candy_binary" | sed -n 's/^ *path \(.*\) (offset [0-9]*)$/\1/p')
     candy_stripped=0
-    for candy_rpath in $candy_rpaths; do
+    # An Xcode or toolchain path can contain spaces or shell glob characters.
+    # Read one complete load command per line without losing candy_stripped.
+    while IFS= read -r candy_rpath; do
         case "$candy_rpath" in
-            @*|/usr/lib/*|/System/*) continue ;;
+            ''|@*|/usr/lib/*|/System/*) continue ;;
         esac
         install_name_tool -delete_rpath "$candy_rpath" "$candy_binary"
         candy_stripped=1
-    done
+    done <<RPATHS
+$candy_rpaths
+RPATHS
     if [ "$candy_stripped" = 1 ]; then
         # Removing a load command invalidates any signature already on the file.
         codesign --force --sign - "$candy_binary"

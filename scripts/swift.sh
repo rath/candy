@@ -1,7 +1,7 @@
 #!/bin/sh
 # Keep SwiftPM caches in the checkout, including when running in a sandbox.
 set -eu
-candy_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+candy_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 export CLANG_MODULE_CACHE_PATH="$candy_root/macos/.build/ModuleCache"
 # SwiftPM does not track archives found through -L/-l as build inputs. Put the
 # archive's content hash in CCandy's compile settings so Rust-only changes force
