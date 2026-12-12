@@ -26,6 +26,7 @@ a {
 a:hover {
   color: var(--accent);
 }
+summary:focus-visible,
 a:focus-visible,
 button:focus-visible {
   outline: 3px solid var(--accent);
@@ -251,14 +252,20 @@ figcaption {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 34px;
+  height: 34px;
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 50%;
   background: var(--paper);
   color: var(--ink);
   cursor: pointer;
+  position: relative;
+}
+.pause::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
 }
 .pause:hover {
   color: var(--accent);
@@ -925,7 +932,10 @@ footer a {
     display: block;
   }
   .hero-visual,
-  .github-corner .octo-arm {
+  .github-corner:hover .octo-arm {
     animation: none;
+  }
+  .changes summary::after {
+    transition: none;
   }
 }

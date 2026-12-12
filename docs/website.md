@@ -4,10 +4,11 @@ The landing page lives in `site/`: English at `/`, Korean at `/ko/`, Japanese
 at `/ja/`. All three pages are plain HTML sharing one stylesheet, each with a
 recorded app demo in its own language and one shared recording of the terminal
 browser. No JavaScript, package installation, analytics, or third-party font
-request is required. A few inline lines add a pause button to each video and
-play the terminal recording only while it is on screen; without them that
-recording stays on its poster. Button labels are the videos' `data-play` and
-`data-pause` attributes, so the script is the same in every language. Update
+request is required. The shared `assets/site.js` adds pause buttons and plays
+each recording when at least a quarter is visible in the active tab. A manual
+pause persists across scrolling and tab switches. With reduced motion or
+without JavaScript, both demos stay on their still images. Localize the videos'
+`data-play` and `data-pause` attributes in each page. Update
 all three pages when changing product copy.
 
 Preview locally:
