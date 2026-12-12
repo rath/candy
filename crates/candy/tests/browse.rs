@@ -282,6 +282,76 @@ fn missing_ffmpeg_keeps_image_browsing_and_shows_installation_guidance() {
 
 #[cfg(feature = "media")]
 #[test]
+fn retry_interrupts_a_stalled_probe_and_refreshes_changed_stream_dimensions() {
+    use std::{
+        os::unix::fs::PermissionsExt,
+        time::{Duration, Instant},
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let movie = temp.path().join("movie.mp4");
+    std::fs::write(&movie, []).unwrap();
+    let tool = |name: &str, script: &str| {
+        let path = temp.path().join(name);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    // The first probe hangs. Subsequent probes describe two different files
+    // at the same path, with one RGB pixel, then two, per frame.
+    tool(
+        "ffprobe",
+        r#"#!/bin/sh
+if [ ! -f "$0.started" ]; then
+    : > "$0.started"
+    exec /bin/sleep 30
+fi
+if [ ! -f "$0.ready" ]; then
+    : > "$0.ready"
+    width=1
+else
+    width=2
+fi
+printf '{"streams":[{"index":0,"codec_type":"video","width":%s,"height":1}]}' "$width"
+"#,
+    );
+    tool("ffmpeg", "#!/bin/sh\nprintf abcdef\nexec /bin/sleep 30\n");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_candy"));
+    command
+        .args(["browse", "--display", "kitty"])
+        .arg(movie)
+        .env_remove("TMUX")
+        .env("PATH", temp.path());
+    let mut step = 0;
+    let mut start = Instant::now();
+    let output = common::run(command, None, None, |bytes, master| {
+        let text = String::from_utf8_lossy(bytes);
+        match step {
+            0 if temp.path().join("ffprobe.started").exists() => {
+                master.write_all(b"r").unwrap();
+                start = Instant::now();
+                step = 1;
+            }
+            1 if text.contains("f=24,s=1,v=1") => {
+                master.write_all(b"r").unwrap();
+                start = Instant::now();
+                step = 2;
+            }
+            2 if text.contains("f=24,s=2,v=1") => {
+                master.write_all(b"q").unwrap();
+                step = 3;
+            }
+            0..=2 if start.elapsed() > Duration::from_secs(3) => {
+                master.write_all(b"q").unwrap();
+                step = 4;
+            }
+            _ => {}
+        }
+    });
+    assert_eq!(step, 3, "retry did not refresh the media in time");
+    assert!(output.status.success());
+}
+
+#[cfg(feature = "media")]
+#[test]
 #[ignore = "requires ffmpeg and ffprobe on PATH"]
 fn ffmpeg_video_plays_seeks_and_returns_from_local_tmux_with_cleanup() {
     use base64::{Engine, engine::general_purpose::STANDARD};

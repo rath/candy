@@ -295,11 +295,12 @@ impl App {
                     self.muted = !self.muted;
                     return Vec::new();
                 }
-                Action::Previous
-                | Action::Next
-                | Action::First
-                | Action::Rescan
-                | Action::Space => {
+                Action::Rescan => {
+                    // An explicit retry reopens the source, even at the same path.
+                    *playback = Default::default();
+                    return self.request();
+                }
+                Action::Previous | Action::Next | Action::First | Action::Space => {
                     let position = match action {
                         Action::Previous => playback.position - 5.0,
                         Action::Next => playback.position + 5.0,
@@ -311,7 +312,7 @@ impl App {
                         .and_then(|m| m.duration)
                         .unwrap_or(f64::MAX);
                     playback.position = position.clamp(0.0, duration);
-                    if matches!(action, Action::Space | Action::Rescan) {
+                    if matches!(action, Action::Space) {
                         playback.paused = false;
                     }
                     return self.request();

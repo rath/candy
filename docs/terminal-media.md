@@ -53,7 +53,8 @@ CLI without the audio dependency.
 
 The file extension controls listing, while actual streams control playback.
 Unknown durations are shown as `--:--`; corrupt files, missing tools and missing
-audio devices report errors in the viewer. `r` retries; Esc returns to browsing.
+audio devices report errors in the viewer. Press `r` to cancel a stalled probe,
+read the file's metadata again and restart playback. Esc returns to browsing.
 There are no playlists, network streams, subtitles or remote audio forwarding.
 HDR tone mapping is not currently applied. Format support follows the installed
 FFmpeg build. FFmpeg 6 or newer is recommended.

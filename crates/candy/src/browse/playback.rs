@@ -16,6 +16,7 @@ use ratatui::{
 
 #[derive(Default)]
 pub(super) struct State {
+    started: bool,
     pub metadata: Option<Metadata>,
     pub position: f64,
     pub seek: f64,
@@ -53,12 +54,17 @@ impl Session {
             paused: state.paused,
             muted: app.muted,
         };
-        if self.player.as_ref().is_some_and(|p| p.path != path) {
+        // Dropping the old player interrupts even a stalled FFprobe. Only a
+        // seek or resize within the same playback may reuse cached metadata.
+        if !state.started || self.player.as_ref().is_some_and(|p| p.path != path) {
             self.player = None;
         }
         if self.player.is_none() && state.error.is_none() {
             match media::Player::start(path, settings) {
-                Ok(player) => self.player = Some(player),
+                Ok(player) => {
+                    self.player = Some(player);
+                    state.started = true;
+                }
                 Err(error) => state.error = Some(format!("{error:#}")),
             }
         }
@@ -326,6 +332,14 @@ mod tests {
         app.update(Action::First);
         app.update(Action::Activate);
         assert!(app.playback.is_some() && app.muted);
+        let state = app.playback.as_mut().unwrap();
+        state.started = true;
+        state.position = 8.0;
+        state.paused = true;
+        app.update(Action::Rescan);
+        let state = app.playback.as_ref().unwrap();
+        assert!(!state.started && !state.paused && app.muted);
+        assert_eq!(state.seek, 0.0);
         app.update(Action::Mute);
         assert!(!app.muted);
         assert!(!sample_app(&["other.mp3"]).muted);

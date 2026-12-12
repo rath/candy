@@ -32,7 +32,12 @@ const BINDINGS: &[(&str, &str)] = &[
     #[cfg(feature = "media")]
     ("m while playing", "Toggle mute for this browser session"),
     #[cfg(feature = "media")]
-    ("Home / r", "Restart current media"),
+    (
+        "Home/g while playing",
+        "Seek to start without changing pause",
+    ),
+    #[cfg(feature = "media")]
+    ("r while playing", "Reopen the file and restart playback"),
     #[cfg(feature = "media")]
     ("Up/k Down/j", "Previous/next file while playing"),
     ("q / Ctrl-C", "Quit browser"),
