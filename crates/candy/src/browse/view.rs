@@ -253,18 +253,24 @@ fn summary(images: usize, folders: usize) -> String {
     }
 }
 
-fn compact_hint(width: u16) -> &'static str {
-    if width >= 16 {
-        "  ? help  q quit"
-    } else if width >= 8 {
-        "? q quit"
-    } else if width >= 3 {
-        "? q"
-    } else if width > 0 {
-        "q"
+fn compact_hint(width: u16, retry: bool) -> &'static str {
+    let choices: &[&str] = if retry {
+        &[
+            "  r retry  ? help  q quit",
+            "  r retry  ? q quit",
+            "  r retry  ? q",
+            "  r ? q",
+            "? q",
+            "q",
+        ]
     } else {
-        ""
-    }
+        &["  ? help  q quit", "? q quit", "? q", "q"]
+    };
+    choices
+        .iter()
+        .copied()
+        .find(|hint| Line::raw(*hint).width() <= usize::from(width))
+        .unwrap_or("")
 }
 
 fn status(frame: &mut Frame, area: Rect, app: &App, thumbs: &Thumbs) {
@@ -362,10 +368,8 @@ fn status(frame: &mut Frame, area: Rect, app: &App, thumbs: &Thumbs) {
             <= width
     {
         full_hint.as_str()
-    } else if error.is_some() && area.width >= 24 {
-        "  r retry  ? help  q quit"
     } else {
-        compact_hint(area.width)
+        compact_hint(area.width, error.is_some())
     };
     let hint_width = Line::raw(hint).width() as u16;
     let room = area.width.saturating_sub(hint_width);
@@ -412,6 +416,29 @@ mod tests {
 
     fn row(buf: &Buffer, y: u16) -> String {
         (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect()
+    }
+
+    #[test]
+    fn error_hints_stay_inside_the_footer_at_every_compact_width() {
+        let mut app = sample_app(&["broken.png"]);
+        app.update(Action::Activate);
+        let thumbs = Thumbs::default();
+        app.preview_error = Some("Cannot read this image".into());
+        for width in 1..=64 {
+            app.screen.columns = width;
+            let mut terminal = Terminal::new(TestBackend::new(width, 8)).unwrap();
+            terminal
+                .draw(|frame| status(frame, Rect::new(0, 7, width, 1), &app, &thumbs))
+                .unwrap();
+            let footer = row(terminal.backend().buffer(), 7);
+            assert!(footer.contains('q'), "{width}: {footer}");
+            if width >= 3 {
+                assert!(footer.contains('?'), "{width}: {footer}");
+            }
+            if width >= 16 {
+                assert!(footer.contains("r retry"), "{width}: {footer}");
+            }
+        }
     }
 
     #[test]
