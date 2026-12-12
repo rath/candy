@@ -1,5 +1,5 @@
 use super::{
-    grid::Grid,
+    grid::{Grid, MAX_THUMBNAILS},
     listing::{Entry, Kind, Listing},
 };
 use candy_macos::Metadata;
@@ -177,11 +177,11 @@ impl App {
         start.min(self.listing.entries.len())..end.min(self.listing.entries.len())
     }
 
-    /// Tiles whose thumbnails stay loaded: the screen and a page either side.
+    /// Preload up to a page either side without exhausting the terminal's IDs.
     pub fn kept_tiles(&self) -> Range<usize> {
         let visible = self.visible_tiles();
-        let page = self.grid().page();
-        visible.start.saturating_sub(page)..(visible.end + page).min(self.listing.entries.len())
+        let margin = visible.len().min((MAX_THUMBNAILS - visible.len()) / 2);
+        visible.start.saturating_sub(margin)..(visible.end + margin).min(self.listing.entries.len())
     }
 
     fn scroll(&mut self) {

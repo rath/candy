@@ -75,7 +75,7 @@ impl Session {
             && !self
                 .pending
                 .iter()
-                .any(|p| matches!(p.target, Target::Preview(s) if s.generation == app.generation));
+                .any(|p| matches!(p.target, Target::Preview(_)));
         let Some(update) = player
             .take(can_upload)
             .filter(|u| u.generation == app.generation)

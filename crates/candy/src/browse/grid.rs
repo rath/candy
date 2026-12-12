@@ -21,6 +21,8 @@ use std::{
 
 /// Target tile width in cells, frame included.
 const TILE_COLUMNS: u16 = 20;
+/// The viewer may retain the grid while replacing its current image.
+pub(super) const MAX_THUMBNAILS: usize = crate::terminal::IMAGE_ID_COUNT - 2;
 
 /// Tiles are a frame drawn around the selection, a square image box and a
 /// name row. The folder title and the status line take one row each.
@@ -36,7 +38,7 @@ pub(super) struct Grid {
 impl Grid {
     pub fn new(screen: Screen) -> Self {
         let height = screen.rows.saturating_sub(2);
-        let columns = (screen.columns / TILE_COLUMNS).max(1);
+        let columns = (screen.columns / TILE_COLUMNS).clamp(1, MAX_THUMBNAILS as u16);
         let tile_width = screen.columns / columns;
         let limit = DIACRITICS.len() as u16;
         let inner = tile_width.saturating_sub(2).min(limit);
@@ -52,7 +54,7 @@ impl Grid {
             .min(fit)
             .min(limit)
             .max(1);
-        let rows = height / (image_rows + 3);
+        let rows = (height / (image_rows + 3)).min(MAX_THUMBNAILS as u16 / columns);
         // Spread the rows left below the last tile over the boxes, which
         // lets portrait images grow; wide ones stay limited by the width.
         let tile_height = height
@@ -120,6 +122,7 @@ pub(super) struct Thumbs {
     directory: PathBuf,
     scans: u64,
     size: (u32, u32),
+    cell: (u32, u32),
     pub map: HashMap<PathBuf, Thumb>,
 }
 
@@ -132,11 +135,18 @@ impl Thumbs {
     /// than a page off screen. Their IDs are deleted after the next frame.
     pub fn retain(&mut self, app: &App) {
         let size = app.grid().image_size(app.screen.cell);
-        if self.directory != app.listing.directory || self.scans != app.scans || self.size != size {
+        // A font change can leave the same pixel box but change how many
+        // cells a Kitty placement spans. Reuse only matching placements.
+        if self.directory != app.listing.directory
+            || self.scans != app.scans
+            || self.size != size
+            || self.cell != app.screen.cell
+        {
             self.map.clear();
             self.directory.clone_from(&app.listing.directory);
             self.scans = app.scans;
             self.size = size;
+            self.cell = app.screen.cell;
         }
         let kept: HashSet<&Path> = app.listing.entries[app.kept_tiles()]
             .iter()
@@ -178,6 +188,9 @@ impl Thumbs {
             return Vec::new();
         }
         let visible = app.visible_tiles();
+        if visible.is_empty() {
+            return Vec::new();
+        }
         let kept = app.kept_tiles();
         let order = std::iter::once(app.selected)
             .chain(visible.clone())
@@ -338,6 +351,81 @@ pub(super) fn fit_middle(text: &str, width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::browse::app::{Action, sample_app};
+
+    #[test]
+    fn large_grids_leave_room_for_the_viewer_and_its_replacement() {
+        let names: Vec<_> = (0..1200).map(|i| format!("{i:04}.png")).collect();
+        let mut app = sample_app(&names.iter().map(String::as_str).collect::<Vec<_>>());
+        app.update(Action::ToggleGrid);
+        let mut thumbs = Thumbs::default();
+        for (columns, rows) in [(300, 80), (500, 170), (100, 4)] {
+            app.update(Action::Resize(Screen {
+                columns,
+                rows,
+                ..Screen::default()
+            }));
+            for action in [
+                Action::First,
+                Action::PageDown,
+                Action::PageDown,
+                Action::Last,
+            ] {
+                app.update(action);
+                thumbs.retain(&app);
+                let requests = thumbs.missing(&app);
+                if rows < 6 {
+                    assert!(requests.is_empty());
+                    continue;
+                }
+                assert!(app.visible_tiles().contains(&app.selected));
+                assert!(
+                    app.visible_tiles()
+                        .all(|i| thumbs.map.contains_key(&app.listing.entries[i].path))
+                );
+                assert_eq!(requests.len(), app.kept_tiles().len());
+                let mut ids = crate::terminal::ImageIds::new();
+                for _ in 0..requests.len() + 2 {
+                    assert!(ids.next().is_some(), "requested {} tiles", requests.len());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn changing_cell_metrics_replaces_placements_even_when_pixel_size_matches() {
+        let mut app = sample_app(&["a.png"]);
+        app.update(Action::Resize(Screen {
+            columns: 100,
+            rows: 26,
+            cell: (8, 16),
+        }));
+        app.update(Action::ToggleGrid);
+        let mut thumbs = Thumbs::default();
+        thumbs.retain(&app);
+        let size = thumbs.size;
+        thumbs.map.insert(
+            app.entry().unwrap().path.clone(),
+            Thumb::Ready {
+                id: 16,
+                columns: 18,
+                rows: 9,
+                info: Info::Folder {
+                    images: 1,
+                    folders: 0,
+                },
+            },
+        );
+        app.update(Action::Resize(Screen {
+            columns: 78,
+            cell: (6, 16),
+            ..app.screen
+        }));
+        thumbs.retain(&app);
+        assert_eq!(thumbs.size, size);
+        assert_eq!(thumbs.ids().count(), 0);
+        assert_eq!(thumbs.missing(&app).len(), 1);
+    }
 
     #[test]
     fn tiles_fill_the_width_and_keep_two_rows_when_they_can() {

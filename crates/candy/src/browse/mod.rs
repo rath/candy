@@ -264,6 +264,9 @@ impl Session {
             return;
         }
         let thumb = match result {
+            // A batch can also evict old tiles. Their IDs remain live until
+            // draw completes, so let the next sync retry instead of caching a failure.
+            Ok(Loaded::Picture(_)) if self.live.len() == terminal::IMAGE_ID_COUNT => return,
             Ok(Loaded::Picture(image)) => match self.send(&image, app.screen.cell) {
                 Ok(Sent {
                     id,

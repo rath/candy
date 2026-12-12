@@ -16,6 +16,8 @@ use std::{
 const QUERY_ID: u32 = 73921;
 const PLACEHOLDER: char = '\u{10EEEE}';
 const FILE_TRANSFER_TIMEOUT: Duration = Duration::from_secs(2);
+/// Indexed foregrounds 16 through 255 can carry a placeholder ID.
+pub(crate) const IMAGE_ID_COUNT: usize = 240;
 
 struct TerminalGuard {
     fd: libc::c_int,
@@ -380,7 +382,7 @@ fn image_id() -> u32 {
     let [low, high, ..] = RandomState::new()
         .hash_one(std::process::id())
         .to_le_bytes();
-    (u32::from(high.max(1)) << 24) | (16 + u32::from(low) % 240)
+    (u32::from(high.max(1)) << 24) | (16 + u32::from(low) % IMAGE_ID_COUNT as u32)
 }
 
 /// The browser's 240 placeholder IDs: one random high byte per process and
@@ -408,7 +410,7 @@ impl ImageIds {
 
     /// None once every ID is live.
     pub(crate) fn next(&mut self) -> Option<u32> {
-        for _ in 0..240 {
+        for _ in 0..IMAGE_ID_COUNT {
             let low = self.cursor;
             self.cursor = if low == 255 { 16 } else { low + 1 };
             if !self.used[usize::from(low)] {
