@@ -23,11 +23,11 @@
     </image:image>
     <video:video>
       <video:thumbnail_loc>https://candy.told.me/assets/candy-editor-en.png</video:thumbnail_loc>
-      <video:title>Candy Mac Image Editor Demo (Highlight, Mosaic, Text Mosaic &amp; Eyedropper)</video:title>
-      <video:description>Candy editing three sample screenshots in turn on macOS: pixelating personal details, highlighting important lines, and picking a pixel color with the magnifying eyedropper.</video:description>
+      <video:title>Editing a ferry ticket in Candy</video:title>
+      <video:description>On a sample ferry ticket, Candy pixelates the booking reference, highlights the 09:40 departure and samples the sea with the eyedropper.</video:description>
       <video:content_loc>https://candy.told.me/assets/candy-demo-en.mp4</video:content_loc>
-      <video:duration>26</video:duration>
-      <video:publication_date>2026-11-18</video:publication_date>
+      <video:duration>10</video:duration>
+      <video:publication_date>2026-12-12</video:publication_date>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
     <video:video>
@@ -58,11 +58,11 @@
     </image:image>
     <video:video>
       <video:thumbnail_loc>https://candy.told.me/assets/candy-editor-ko.png</video:thumbnail_loc>
-      <video:title>Candy Mac 이미지 편집기 데모 (형광펜·모자이크·텍스트 모자이크·스포이드)</video:title>
-      <video:description>Candy로 주문 화면, 단톡방, 정산 시트 스크린샷 세 장을 편집하는 모습. 개인 정보를 모자이크로 가리고 중요한 줄에 형광펜을 긋고, 스포이드로 색을 읽습니다.</video:description>
+      <video:title>Candy로 승선권 편집하기</video:title>
+      <video:description>가상의 승선권에서 예약 번호에 모자이크를 적용하고 출항 시각인 09:40에 형광펜을 그은 뒤, 스포이드로 바다의 색을 읽습니다.</video:description>
       <video:content_loc>https://candy.told.me/assets/candy-demo-ko.mp4</video:content_loc>
-      <video:duration>26</video:duration>
-      <video:publication_date>2026-11-18</video:publication_date>
+      <video:duration>10</video:duration>
+      <video:publication_date>2026-12-12</video:publication_date>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
     <video:video>
@@ -93,11 +93,11 @@
     </image:image>
     <video:video>
       <video:thumbnail_loc>https://candy.told.me/assets/candy-editor-ja.png</video:thumbnail_loc>
-      <video:title>Candy Mac画像エディタデモ（蛍光ペン・モザイク・テキストモザイク・スポイト）</video:title>
-      <video:description>Candyで注文画面、グループチャット、スプレッドシートのスクリーンショット3枚を編集する様子。個人情報をモザイクで隠し、大事な行に蛍光ペンを引き、スポイトで色を読み取ります。</video:description>
+      <video:title>Candyで乗船券を編集</video:title>
+      <video:description>架空の乗船券の予約番号にモザイクをかけ、出航時刻の09:40に蛍光ペンを引き、スポイトで海の色を読み取ります。</video:description>
       <video:content_loc>https://candy.told.me/assets/candy-demo-ja.mp4</video:content_loc>
-      <video:duration>26</video:duration>
-      <video:publication_date>2026-11-18</video:publication_date>
+      <video:duration>10</video:duration>
+      <video:publication_date>2026-12-12</video:publication_date>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
     <video:video>

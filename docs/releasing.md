@@ -98,7 +98,7 @@ history in `site/llms.txt` and `site/llms-full.txt`.
 Add the release to the changelog near the bottom of all three pages: a new
 first entry with the version, its release date and a one- or two-sentence
 summary in each language. Three releases show; move the oldest of them into
-the collapsed earlier versions. Update the hero's release note to match.
+the collapsed earlier versions. Update the version and destination of the release link beside the hero's platform requirements. Run `python3 scripts/check-site.py` before publishing.
 
 Update all three website languages and README installation instructions when needed.
 Pushing `main` publishes committed website changes (see

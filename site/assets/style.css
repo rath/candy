@@ -91,6 +91,7 @@ nav .sections a {
 }
 nav .languages {
   margin-left: auto;
+  white-space: nowrap;
 }
 nav [aria-current] {
   text-decoration: none;
@@ -184,6 +185,7 @@ h1 span {
   margin: 0;
   color: var(--muted);
   word-break: keep-all;
+  text-wrap: pretty;
 }
 .actions {
   display: flex;
@@ -214,26 +216,24 @@ h1 span {
   font-weight: 600;
 }
 .actions .text-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 40px;
+  display: inline-block;
+  line-height: 40px;
 }
 .requirement {
+  display: flex;
+  align-items: center;
+  gap: 2px 18px;
+  flex-wrap: wrap;
   font-size: 13px;
   color: var(--muted);
-  margin-top: 18px;
+  margin: 12px 0 0;
 }
-.release-note {
-  max-width: 42ch;
-  margin: 24px 0 0;
-  font-size: 14px;
-  color: var(--muted);
-}
-.release-note a {
+.requirement a {
+  line-height: 32px;
   color: var(--ink);
   font-weight: 600;
 }
-.release-note a:hover {
+.requirement a:hover {
   color: var(--accent);
 }
 .stage {
@@ -271,6 +271,8 @@ figcaption {
   justify-content: center;
   align-items: center;
   gap: 10px;
+  line-height: 1.5;
+  text-wrap: balance;
 }
 .pause {
   flex: none;
@@ -777,6 +779,7 @@ footer a {
 }
 :lang(ko) h2,
 :lang(ko) h3,
+:lang(ko) figcaption,
 :lang(ko) p {
   word-break: keep-all;
 }
@@ -883,28 +886,41 @@ footer a {
   }
   .hero {
     grid-template-columns: 1fr;
-    padding-block: 32px 52px;
-    gap: 44px;
+    padding-block: 18px 52px;
+    gap: 24px;
   }
   h1 {
     font-size: min(12.5vw, 56px);
+    margin-bottom: 16px;
   }
-  .intro {
+  .hero .intro {
     max-width: 42ch;
     font-size: 17px;
   }
   .actions {
-    margin-top: 24px;
-    gap: 8px 16px;
+    margin-top: 18px;
+    gap: 8px 18px;
+  }
+  .actions .button,
+  .actions .text-link {
+    font-size: 14px;
+  }
+  .actions .button {
+    padding-inline: 16px;
+  }
+  .requirement {
+    margin-top: 8px;
+    gap: 2px 12px;
+    font-size: 12px;
   }
   .hero-visual {
     padding-inline: 6px;
   }
   .stage {
-    padding: 28px 20px;
+    padding: 20px 14px;
   }
-  figcaption {
-    margin-top: 18px;
+  .hero-visual figcaption {
+    margin-top: 14px;
   }
   .terminal-section {
     padding-block: 36px;
@@ -1000,15 +1016,35 @@ footer a {
     font-size: min(9.9vw, 52px);
   }
   :lang(ja) h1 {
-    font-size: min(10.6vw, 44px);
+    font-size: min(7.3vw, 44px);
+    line-height: 1.25;
+  }
+}
+@media (max-width: 430px) {
+  /* Keep the whole Homebrew installation label available to screen readers. */
+  .actions .text-link span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 @media (max-width: 370px) {
   .feature-grid {
     grid-template-columns: 1fr;
   }
+  .brand {
+    gap: 6px;
+  }
   header nav {
-    padding-right: 32px;
+    padding-right: 30px;
+  }
+  nav .languages {
+    gap: 8px;
+  }
+  :lang(ja) h1 {
+    font-size: 7vw;
   }
   .github-corner {
     width: 48px;
