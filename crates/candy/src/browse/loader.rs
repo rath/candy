@@ -5,7 +5,7 @@ use super::{
 };
 use anyhow::{Context, Result};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     panic::catch_unwind,
     path::{Path, PathBuf},
     sync::{
@@ -32,14 +32,24 @@ struct Mailbox {
     preview: Option<Request>,
     thumbnails: VecDeque<Thumbnail>,
     busy: Vec<Thumbnail>,
+    media: HashMap<usize, MediaJob>,
     closed: bool,
 }
 
 #[derive(Default)]
 pub(super) struct Loader {
     mailbox: Arc<(Mutex<Mailbox>, Condvar)>,
+    workers: Vec<Worker>,
+}
+
+struct Worker {
+    thread: thread::JoinHandle<()>,
     cancel: Arc<AtomicBool>,
-    workers: Vec<(thread::JoinHandle<()>, Arc<AtomicBool>)>,
+}
+
+enum MediaJob {
+    Preview(u64),
+    Thumbnail(Thumbnail),
 }
 
 enum Job {
@@ -65,26 +75,33 @@ impl Loader {
         for index in 0..workers {
             let mailbox = Arc::clone(&loader.mailbox);
             let tx = tx.clone();
-            let cancel = loader.cancel.clone();
-            let external = Arc::new(AtomicBool::new(false));
-            let active = external.clone();
-            let worker = thread::Builder::new()
+            let cancel = Arc::new(AtomicBool::new(false));
+            let stopping = Arc::clone(&cancel);
+            let thread = thread::Builder::new()
                 .name(format!("candy-preview-{index}"))
-                .spawn(move || work(&mailbox, &tx, &cancel, &active))?;
-            loader.workers.push((worker, external));
+                .spawn(move || work(index, &mailbox, &tx, &stopping))?;
+            loader.workers.push(Worker { thread, cancel });
         }
         Ok(loader)
     }
 
-    pub fn request(&self, request: Request) {
-        let (lock, ready) = &*self.mailbox;
-        lock.lock().unwrap().preview = Some(request);
-        ready.notify_one();
-    }
-
-    pub fn thumbnails(&self, list: Vec<Thumbnail>) {
+    pub fn schedule(&self, generation: u64, preview: Option<Request>, list: Vec<Thumbnail>) {
         let (lock, ready) = &*self.mailbox;
         let mut mailbox = lock.lock().unwrap();
+        // Free workers blocked in FFprobe or FFmpeg when their result is no
+        // longer wanted. Grid movement can keep an in-flight tile in view.
+        for (&index, job) in &mailbox.media {
+            let wanted = match job {
+                MediaJob::Preview(id) => *id == generation,
+                MediaJob::Thumbnail(request) => list.contains(request),
+            };
+            if !wanted {
+                self.workers[index].cancel.store(true, Ordering::Release);
+            }
+        }
+        mailbox.preview = preview
+            .or_else(|| mailbox.preview.take())
+            .filter(|request| request.generation == generation);
         let Mailbox {
             thumbnails, busy, ..
         } = &mut *mailbox;
@@ -110,28 +127,33 @@ impl Loader {
 impl Drop for Loader {
     fn drop(&mut self) {
         let (lock, ready) = &*self.mailbox;
-        lock.lock().unwrap().closed = true;
-        self.cancel.store(true, Ordering::Release);
+        let mut mailbox = lock.lock().unwrap();
+        mailbox.closed = true;
+        let media = std::mem::take(&mut mailbox.media);
+        for &index in media.keys() {
+            self.workers[index].cancel.store(true, Ordering::Release);
+        }
+        drop(mailbox);
         ready.notify_all();
         // Native image workers own no subprocesses. Only wait for external
         // decoders, whose nonblocking reads check cancellation every 5 ms.
-        for (worker, external) in self.workers.drain(..) {
-            if external.load(Ordering::Acquire) {
-                let _ = worker.join();
+        for (index, worker) in self.workers.drain(..).enumerate() {
+            if media.contains_key(&index) {
+                let _ = worker.thread.join();
             }
         }
     }
 }
 
 fn work(
+    index: usize,
     mailbox: &(Mutex<Mailbox>, Condvar),
     tx: &Sender<Message>,
     cancel: &AtomicBool,
-    external: &AtomicBool,
 ) {
     let (lock, ready) = mailbox;
     loop {
-        let job = {
+        let (job, external) = {
             let mut state = ready
                 .wait_while(lock.lock().unwrap(), |m| {
                     !m.closed && m.preview.is_none() && m.thumbnails.is_empty()
@@ -147,11 +169,16 @@ fn work(
             };
             // Set under the mailbox lock so Drop cannot miss a child that is
             // about to start and skip joining its owner.
-            external.store(
-                !folder && super::listing::media_kind(path).is_some(),
-                Ordering::Release,
-            );
-            job
+            cancel.store(false, Ordering::Release);
+            let external = !folder && super::listing::media_kind(path).is_some();
+            if external {
+                let active = match &job {
+                    Job::Preview(r) => MediaJob::Preview(r.generation),
+                    Job::Thumbnail(t) => MediaJob::Thumbnail(t.clone()),
+                };
+                state.media.insert(index, active);
+            }
+            (job, external)
         };
         let sent = match job {
             Job::Preview(request) => tx.send(Message::Preview {
@@ -174,11 +201,13 @@ fn work(
                 );
                 tx.send(Message::Thumbnail {
                     request: thumbnail,
-                    result,
+                    result: (!cancel.load(Ordering::Acquire)).then_some(result),
                 })
             }
         };
-        external.store(false, Ordering::Release);
+        if external {
+            lock.lock().unwrap().media.remove(&index);
+        }
         if sent.is_err() {
             return;
         }
@@ -306,6 +335,69 @@ mod tests {
     #[cfg(feature = "media")]
     #[test]
     #[ignore = "requires ffprobe on PATH"]
+    fn ffmpeg_stale_thumbnail_probes_yield_to_the_viewer() {
+        use std::{
+            ffi::CString,
+            os::unix::ffi::OsStrExt,
+            time::{Duration, Instant},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let loader = Loader::start(tx).unwrap();
+        let requests: Vec<_> = (0..loader.workers.len())
+            .map(|i| {
+                let path = dir.path().join(format!("blocked-{i}.mp4"));
+                let name = CString::new(path.as_os_str().as_bytes()).unwrap();
+                // SAFETY: a terminated pathname inside the temporary test directory.
+                assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+                Thumbnail {
+                    scans: 1,
+                    path,
+                    folder: false,
+                    size: (64, 64),
+                }
+            })
+            .collect();
+        loader.schedule(1, None, requests);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while loader.mailbox.0.lock().unwrap().busy.len() < loader.workers.len() {
+            assert!(Instant::now() < deadline, "workers did not start");
+            thread::sleep(Duration::from_millis(1));
+        }
+        loader.schedule(
+            2,
+            Some(Request {
+                generation: 2,
+                path: dir.path().into(),
+                folder: true,
+                max_width: 64,
+                max_height: 64,
+            }),
+            Vec::new(),
+        );
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut preview = false;
+        while !preview || !loader.mailbox.0.lock().unwrap().busy.is_empty() {
+            match rx
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap()
+            {
+                Message::Thumbnail {
+                    request,
+                    result: None,
+                } => loader.acknowledge(&request),
+                Message::Preview {
+                    generation: 2,
+                    result: Ok(_),
+                } => preview = true,
+                _ => panic!("unexpected result"),
+            }
+        }
+    }
+
+    #[cfg(feature = "media")]
+    #[test]
+    #[ignore = "requires ffprobe on PATH"]
     fn ffmpeg_thumbnail_probe_is_canceled_when_the_browser_closes() {
         use std::{
             ffi::CString,
@@ -320,19 +412,19 @@ mod tests {
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
         let (tx, _rx) = std::sync::mpsc::channel();
         let loader = Loader::start(tx).unwrap();
-        loader.request(Request {
-            generation: 1,
-            path,
-            folder: false,
-            max_width: 64,
-            max_height: 64,
-        });
+        loader.schedule(
+            1,
+            Some(Request {
+                generation: 1,
+                path,
+                folder: false,
+                max_width: 64,
+                max_height: 64,
+            }),
+            Vec::new(),
+        );
         let deadline = Instant::now() + Duration::from_secs(2);
-        while !loader
-            .workers
-            .iter()
-            .any(|(_, active)| active.load(Ordering::Acquire))
-        {
+        while loader.mailbox.0.lock().unwrap().media.is_empty() {
             assert!(Instant::now() < deadline);
             thread::sleep(Duration::from_millis(1));
         }
@@ -371,11 +463,11 @@ mod tests {
             let mut thumbs = Thumbs::default();
             let loader = Loader::default();
             thumbs.retain(&app);
-            loader.thumbnails(thumbs.missing(&app));
+            loader.schedule(app.generation, None, thumbs.missing(&app));
             let old = take(&loader);
             // A frame must not decode the same request again while its result
             // is being produced or waiting in the event queue.
-            loader.thumbnails(thumbs.missing(&app));
+            loader.schedule(app.generation, None, thumbs.missing(&app));
             assert!(loader.mailbox.0.lock().unwrap().next().is_none());
             if rescan {
                 app.update(Action::Rescanned(sample_app(&["a.png"]).listing));
@@ -386,13 +478,13 @@ mod tests {
                 }));
             }
             thumbs.retain(&app);
-            loader.thumbnails(thumbs.missing(&app));
+            loader.schedule(app.generation, None, thumbs.missing(&app));
             let current = take(&loader);
             assert_ne!(current, old);
             assert!(!thumbs.wants(&app, &old));
             assert!(thumbs.wants(&app, &current));
             loader.acknowledge(&old);
-            loader.thumbnails(thumbs.missing(&app));
+            loader.schedule(app.generation, None, thumbs.missing(&app));
             assert!(loader.mailbox.0.lock().unwrap().next().is_none());
             assert_eq!(loader.mailbox.0.lock().unwrap().busy, [current]);
         }
@@ -404,17 +496,37 @@ mod tests {
         let mut thumbs = Thumbs::default();
         let loader = Loader::default();
         thumbs.retain(&app);
-        loader.thumbnails(thumbs.missing(&app));
+        loader.schedule(app.generation, None, thumbs.missing(&app));
         let old = take(&loader);
         app.update(Action::Activate);
-        loader.thumbnails(thumbs.missing(&app));
+        loader.schedule(app.generation, None, thumbs.missing(&app));
         assert!(loader.mailbox.0.lock().unwrap().next().is_none());
         // The event loop discards this result while the viewer is open.
         loader.acknowledge(&old);
         app.update(Action::Escape);
         thumbs.retain(&app);
-        loader.thumbnails(thumbs.missing(&app));
+        loader.schedule(app.generation, None, thumbs.missing(&app));
         assert_eq!(take(&loader), old);
+    }
+
+    #[test]
+    fn queued_previews_survive_redraws_but_not_new_selections() {
+        let loader = Loader::default();
+        loader.schedule(
+            5,
+            Some(Request {
+                generation: 5,
+                path: "stale.png".into(),
+                folder: false,
+                max_width: 640,
+                max_height: 480,
+            }),
+            Vec::new(),
+        );
+        loader.schedule(5, None, Vec::new());
+        assert!(loader.mailbox.0.lock().unwrap().preview.is_some());
+        loader.schedule(6, None, Vec::new());
+        assert!(loader.mailbox.0.lock().unwrap().next().is_none());
     }
 
     #[test]
@@ -423,14 +535,17 @@ mod tests {
         let mut thumbs = Thumbs::default();
         thumbs.retain(&app);
         let loader = Loader::default();
-        loader.thumbnails(thumbs.missing(&app));
-        loader.request(Request {
-            generation: 7,
-            path: "viewer.png".into(),
-            folder: false,
-            max_width: 800,
-            max_height: 600,
-        });
+        loader.schedule(
+            7,
+            Some(Request {
+                generation: 7,
+                path: "viewer.png".into(),
+                folder: false,
+                max_width: 800,
+                max_height: 600,
+            }),
+            thumbs.missing(&app),
+        );
         assert!(matches!(
             loader.mailbox.0.lock().unwrap().next(),
             Some(Job::Preview(Request { generation: 7, .. }))

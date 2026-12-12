@@ -43,7 +43,8 @@ enum Message {
     },
     Thumbnail {
         request: Thumbnail,
-        result: Result<Loaded, String>,
+        /// Canceled jobs must still be acknowledged before they can be retried.
+        result: Option<Result<Loaded, String>>,
     },
 }
 
@@ -149,9 +150,9 @@ impl Session {
     }
 
     /// Drops thumbnails the grid no longer keeps and queues the missing ones.
-    fn sync(&mut self, app: &App, loader: &Loader) {
+    fn sync(&mut self, app: &App, loader: &Loader, request: Option<Request>) {
         self.thumbs.retain(app);
-        loader.thumbnails(self.thumbs.missing(app));
+        loader.schedule(app.generation, request, self.thumbs.missing(app));
     }
 
     fn draw(&mut self, app: &App) -> Result<()> {
@@ -550,12 +551,7 @@ pub(crate) fn run(path: &Path, display: Display) -> Result<()> {
     loop {
         #[cfg(feature = "media")]
         session.playback(&mut app);
-        if let Some(request) = request.take()
-            && request.generation == app.generation
-        {
-            loader.request(request);
-        }
-        session.sync(&app, &loader);
+        session.sync(&app, &loader, request.take());
         session.draw(&app)?;
         let Some(message) = session.receive(&rx, &mut app)? else {
             continue;
@@ -609,7 +605,9 @@ pub(crate) fn run(path: &Path, display: Display) -> Result<()> {
         session.thumbs.retain(&app);
         for (request, result) in thumbnails {
             loader.acknowledge(&request);
-            session.accept_thumbnail(&app, request, result);
+            if let Some(result) = result {
+                session.accept_thumbnail(&app, request, result);
+            }
         }
     }
 }

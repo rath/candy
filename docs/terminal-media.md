@@ -13,6 +13,9 @@ CLI without the audio dependency.
   playback immediately; Esc returns to the directory with that file selected.
 - FFprobe reads bounded metadata in a worker. Attached pictures are excluded
   from video selection; audio-only files can still contain album art.
+- Navigating away cancels FFmpeg and FFprobe jobs for obsolete previews and
+  thumbnails outside the grid cache. A canceled thumbnail can be queued again
+  when it comes back into view.
 - FFmpeg applies rotation, normalizes video to 12 fps, and emits RGB24 frames
   at the original pixel dimensions. Only directory thumbnails are reduced to
   at most 854 × 480. Frame allocations use the shared limit of `64 × 1024 × 1024`
