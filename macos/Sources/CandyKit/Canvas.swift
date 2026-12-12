@@ -133,8 +133,8 @@ final class CanvasView: NSView {
   }
   /// Total space Fit leaves around the image on each axis.
   nonisolated static let fitMargin: CGFloat = 40
+  private var backing: CGFloat { window?.backingScaleFactor ?? 2 }
   var transform: CanvasTransform {
-    let backing = window?.backingScaleFactor ?? 2
     let margin = CanvasView.fitMargin
     let fit = min(
       max(1, bounds.width - margin) / max(1, imageSize.width),
@@ -145,9 +145,7 @@ final class CanvasView: NSView {
         x: (bounds.width - imageSize.width * scale) / 2 + pan.x,
         y: (bounds.height - imageSize.height * scale) / 2 + pan.y), scale: scale)
   }
-  var zoomPercent: Int {
-    Int((transform.scale * (window?.backingScaleFactor ?? 2) * 100).rounded())
-  }
+  var zoomPercent: Int { Int((transform.scale * backing * 100).rounded()) }
   func fit() {
     zoom = nil
     pan = .zero
@@ -399,12 +397,21 @@ final class CanvasView: NSView {
         }
     }
     if let rect = regions.selected(tool) {
-      let c = corners(transform.rect(rect))
-      if let index = c.firstIndex(where: { hypot($0.x - screen.x, $0.y - screen.y) < 9 }) {
-        drag = .resize(transform.image(c[(index + 2) % 4]))
+      // Handle hit areas can overlap. Choose the nearest one in screen points
+      // and keep the opposite corner exact in pixels, even at fractional zoom.
+      let current = transform
+      let pixels = corners(rect.cgRect)
+      let distances = pixels.map { point in
+        let corner = current.screen(point)
+        return hypot(corner.x - screen.x, corner.y - screen.y)
+      }
+      if let index = distances.indices.min(by: { distances[$0] < distances[$1] }),
+        distances[index] < 9
+      {
+        drag = .resize(pixels[(index + 2) % 4])
         return
       }
-      if transform.rect(rect).contains(screen) {
+      if current.rect(rect).contains(screen) {
         drag = .move(p, rect)
         return
       }
@@ -487,9 +494,10 @@ final class CanvasView: NSView {
     return super.resignFirstResponder()
   }
   private func magnify(_ factor: CGFloat, at screen: CGPoint) {
-    guard enabled, image != nil else { return }
-    let before = transform.image(screen)
-    zoom = min(16, max(0.01, (zoom ?? CGFloat(zoomPercent) / 100) * factor))
+    guard enabled, image != nil, factor != 1 else { return }
+    let current = transform
+    let before = current.image(screen)
+    zoom = min(16, max(0.01, current.scale * backing * factor))
     let after = transform.screen(before)
     pan.x += screen.x - after.x
     pan.y += screen.y - after.y

@@ -39,6 +39,14 @@ extension SessionTests {
     return editor
   }
 
+  private func scrollEvent(x: Int32 = 0, y: Int32 = 0) throws -> NSEvent {
+    let event = try #require(
+      CGEvent(
+        scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+        wheel1: y, wheel2: x, wheel3: 0))
+    return try #require(NSEvent(cgEvent: event))
+  }
+
   @Test func detectionKeepsAnIndependentSelectionEvenAcrossDragCancellation() throws {
     let editor = try loadedEditor()
     defer { editor.session.invalidate() }
@@ -99,15 +107,47 @@ extension SessionTests {
     try mouse(.leftMouseUp, canvas, at: position)
     #expect(!committed)
 
-    let event = try #require(
-      CGEvent(
-        scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-        wheel1: 12, wheel2: 0, wheel3: 0))
-    let scroll = try #require(NSEvent(cgEvent: event))
+    let scroll = try scrollEvent(y: 12)
     canvas.scrollWheel(with: scroll)
     #expect(canvas.zoom == nil && canvas.pan == .zero)
     canvas.enabled = true
     canvas.scrollWheel(with: scroll)
     #expect(canvas.zoom != nil)
+  }
+
+  @Test func zoomStartsFromTheExactFitScaleAndKeepsThePixelUnderThePointer() throws {
+    let editor = try loadedEditor()
+    defer { editor.session.invalidate() }
+    let canvas = editor.canvas
+    canvas.imageSize = CGSize(width: 10_003, height: 8_009)
+    canvas.fit()
+    let initial = canvas.transform
+    canvas.scrollWheel(with: try scrollEvent(x: 10))
+    #expect(canvas.zoom == nil && canvas.pan == .zero)
+    let scroll = try scrollEvent(y: 1)
+    let anchor = canvas.convert(scroll.locationInWindow, from: nil)
+    let pixel = initial.image(anchor)
+    canvas.scrollWheel(with: scroll)
+    let expected = initial.scale * exp(scroll.scrollingDeltaY * 0.01)
+    #expect(abs(canvas.transform.scale - expected) < 1e-10)
+    let moved = canvas.transform.screen(pixel)
+    #expect(abs(moved.x - anchor.x) < 1e-6 && abs(moved.y - anchor.y) < 1e-6)
+  }
+
+  @Test(arguments: [Tool.select, .text])
+  func resizingSmallBoxesUsesTheClosestHandleAndKeepsTheOppositePixel(tool: Tool) throws {
+    let editor = try loadedEditor()
+    defer { editor.session.invalidate() }
+    let canvas = editor.canvas
+    editor.selectTool(tool)
+    canvas.zoom = 0.73
+    // All four corners are within the 9 pt hit radius.
+    let box = PixelRect(x: 121, y: 111, width: 4, height: 3)
+    canvas.regions = tool == .text ? Regions(boxes: [box], active: 0) : Regions(selection: box)
+    let end = CGPoint(x: 150.5, y: 132.5)
+    try mouse(.leftMouseDown, canvas, at: CGPoint(x: 125, y: 114))
+    try mouse(.leftMouseDragged, canvas, at: end)
+    try mouse(.leftMouseUp, canvas, at: end)
+    #expect(canvas.regions.selected(tool) == PixelRect(x: 121, y: 111, width: 30, height: 22))
   }
 }
