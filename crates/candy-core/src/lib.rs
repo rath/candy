@@ -1,8 +1,9 @@
 //! Shared, deterministic image operations. Coordinates are always image pixels.
 use anyhow::{Context, Result, bail, ensure};
-use image::{DynamicImage, ImageFormat, Rgba, RgbaImage, imageops};
+use image::{ImageFormat, Rgb, Rgba, RgbaImage, imageops};
 use std::{
     fs,
+    io::{BufWriter, Write},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -211,6 +212,13 @@ pub fn resize_preview(input: &RgbaImage, width: u32, height: u32) -> Result<Rgba
     resize_rgba(input, width, height, imageops::FilterType::Triangle)
 }
 
+fn flatten_pixel(pixel: Rgba<u8>, background: [u8; 3]) -> Rgb<u8> {
+    let alpha = u32::from(pixel[3]);
+    Rgb(std::array::from_fn(|c| {
+        ((u32::from(pixel[c]) * alpha + u32::from(background[c]) * (255 - alpha) + 127) / 255) as u8
+    }))
+}
+
 pub fn apply(input: &RgbaImage, op: &Operation) -> Result<RgbaImage> {
     match op {
         Operation::Crop(rect) => {
@@ -223,17 +231,10 @@ pub fn apply(input: &RgbaImage, op: &Operation) -> Result<RgbaImage> {
         Operation::Rotate(Rotation::Clockwise) => Ok(imageops::rotate90(input)),
         Operation::Rotate(Rotation::CounterClockwise) => Ok(imageops::rotate270(input)),
         Operation::Flatten(background) => {
-            let mut out = input.clone();
-            for p in out.pixels_mut() {
-                let alpha = u32::from(p[3]);
-                for c in 0..3 {
-                    p[c] =
-                        ((u32::from(p[c]) * alpha + u32::from(background[c]) * (255 - alpha) + 127)
-                            / 255) as u8;
-                }
-                p[3] = 255;
-            }
-            Ok(out)
+            Ok(RgbaImage::from_fn(input.width(), input.height(), |x, y| {
+                let Rgb([r, g, b]) = flatten_pixel(input[(x, y)], *background);
+                Rgba([r, g, b, 255])
+            }))
         }
         Operation::Mosaic { regions, block } => {
             ensure!(*block >= 2, "Mosaic blocks must be at least 2 pixels");
@@ -674,24 +675,44 @@ pub fn write_atomic(
     Ok(())
 }
 
+/// JPEG reads one block at a time. Composite those pixels on demand instead
+/// of allocating full-resolution flattened RGBA and RGB images.
+struct JpegSource<'a>(&'a RgbaImage);
+
+impl image::GenericImageView for JpegSource<'_> {
+    type Pixel = Rgb<u8>;
+
+    fn dimensions(&self) -> (u32, u32) {
+        self.0.dimensions()
+    }
+
+    fn get_pixel(&self, x: u32, y: u32) -> Self::Pixel {
+        flatten_pixel(self.0[(x, y)], [255; 3])
+    }
+}
+
 fn encode(
     image: &RgbaImage,
     format: ImageFormat,
     file: &mut fs::File,
     options: SaveOptions,
 ) -> Result<()> {
+    let mut writer = BufWriter::new(file);
     match format {
         ImageFormat::Jpeg => {
-            let flat = apply(image, &Operation::Flatten([255; 3]))?;
-            let rgb = DynamicImage::ImageRgba8(flat).to_rgb8();
-            image::codecs::jpeg::JpegEncoder::new_with_quality(file, options.quality_for("jpg"))
-                .encode_image(&rgb)?;
+            image::codecs::jpeg::JpegEncoder::new_with_quality(
+                &mut writer,
+                options.quality_for("jpg"),
+            )
+            .encode_image(&JpegSource(image))?;
         }
         ImageFormat::WebP if options.webp_mode == Some(WebpMode::Lossy) => {
             let bytes = webp::Encoder::from_rgba(image.as_raw(), image.width(), image.height())
                 .encode_simple(false, f32::from(options.quality_for("webp")))
                 .map_err(|error| anyhow::anyhow!("WebP encoding failed: {error:?}"))?;
-            std::io::Write::write_all(file, &bytes).context("Cannot write WebP output")?;
+            writer
+                .write_all(&bytes)
+                .context("Cannot write WebP output")?;
         }
         ImageFormat::Gif => {
             // GIF has one transparent index: pixels under 50% alpha drop out,
@@ -701,20 +722,16 @@ fn encode(
             for pixel in frame.pixels_mut() {
                 pixel[3] = if pixel[3] < 128 { 0 } else { 255 };
             }
-            image::codecs::gif::GifEncoder::new_with_speed(file, 10)
-                .encode(
-                    &frame,
-                    frame.width(),
-                    frame.height(),
-                    image::ExtendedColorType::Rgba8,
-                )
+            image::codecs::gif::GifEncoder::new_with_speed(&mut writer, 10)
+                .encode_frame(image::Frame::new(frame))
                 .context("GIF encoding failed")?;
         }
-        _ => DynamicImage::ImageRgba8(image.clone())
-            .write_to(file, format)
+        _ => image
+            .write_to(&mut writer, format)
             .context("Image encoding failed")?,
     }
-    Ok(())
+    // Report a final write failure before the temporary file is published.
+    writer.flush().context("Cannot flush the encoded image")
 }
 
 #[cfg(test)]

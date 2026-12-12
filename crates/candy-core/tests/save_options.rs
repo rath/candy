@@ -81,6 +81,9 @@ fn jpeg_quality_changes_output_and_defaults_stay_at_92() {
     let image = texture();
     save_atomic(&image, &path, false).unwrap();
     let default = std::fs::read(&path).unwrap();
+    let white = candy_core::apply(&image, &candy_core::Operation::Flatten([255; 3])).unwrap();
+    save_atomic(&white, &path, true).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), default);
     let mut sizes = Vec::new();
     for quality in [1, 92, 100] {
         save_atomic_with_options(
