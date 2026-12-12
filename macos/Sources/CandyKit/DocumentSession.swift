@@ -17,7 +17,7 @@ final class DocumentSession {
   private(set) var generation: UInt64 = 0
   var name = "Candy"
   var message = localized("Ready")
-  var error: String?
+  private(set) var error: String?
   var onChange: (() -> Void)?
   var onRegions: (([PixelRect]) -> Void)?
   var dirty: Bool { state?.dirty ?? false }
@@ -29,12 +29,20 @@ final class DocumentSession {
     onChange = nil
     onRegions = nil
   }
+  private func begin(_ status: String) {
+    busy = true
+    error = nil
+    message = status
+    onChange?()
+  }
   func fail(_ failure: Error) {
+    if !busy { message = detecting ? localized("Detecting text…") : localized("Ready") }
     error = failure.localizedDescription
     onChange?()
   }
   func clearError() {
     error = nil
+    if state == nil && !busy { name = "Candy" }
     onChange?()
   }
   private func receive(_ rendered: RenderedDocument) {
@@ -46,12 +54,10 @@ final class DocumentSession {
     load(url, transfer: CLIImport.recognize(url))
   }
   func load(_ url: URL, transfer: CLIImport?) {
-    guard !busy, engine == nil else { return }
-    busy = true
+    guard alive, !busy, engine == nil else { return }
     source = transfer == nil ? url : nil
     name = url.lastPathComponent
-    message = localized("Opening image…")
-    onChange?()
+    begin(localized("Opening image…"))
     worker.async { [self] in
       let result = Result {
         defer { transfer?.remove() }
@@ -66,9 +72,12 @@ final class DocumentSession {
           engine = document
           receive(rendered)
           message = localized("Image opened")
-        case .failure(let failure): error = failure.localizedDescription
+          onChange?()
+        case .failure(let failure):
+          // This is still an empty window, available for the next Open.
+          source = nil
+          fail(failure)
         }
-        onChange?()
       }
     }
   }
@@ -91,11 +100,8 @@ final class DocumentSession {
   }
   func apply(_ edit: Edit, onSuccess: (@MainActor @Sendable () -> Void)? = nil) {
     guard ready else { return }
-    busy = true
     generation += 1
-    error = nil
-    message = localized("Applying edit…")
-    onChange?()
+    begin(localized("Applying edit…"))
     perform({ d in
       try d.apply(edit)
       return try d.render()
@@ -106,10 +112,10 @@ final class DocumentSession {
       case .success(let rendered):
         self.receive(rendered)
         self.message = localized("Edit applied")
-      case .failure(let error): self.error = error.localizedDescription
+        self.onChange?()
+        onSuccess?()
+      case .failure(let error): self.fail(error)
       }
-      self.onChange?()
-      if case .success = result { onSuccess?() }
     }
   }
   func extract(
@@ -117,9 +123,7 @@ final class DocumentSession {
     completion: @escaping @MainActor @Sendable (RustDocument, RenderedDocument, String) -> Void
   ) {
     guard ready else { return }
-    busy = true
-    message = localized("Extracting selection…")
-    onChange?()
+    begin(localized("Extracting selection…"))
     let name = (self.name as NSString).deletingPathExtension + "-crop.png"
     perform({ d in
       let new = try d.extract(rect)
@@ -131,9 +135,9 @@ final class DocumentSession {
       case .success((let document, let rendered)):
         self.message = localized("Selection extracted")
         completion(document, rendered, name)
-      case .failure(let error): self.error = error.localizedDescription
+        self.onChange?()
+      case .failure(let error): self.fail(error)
       }
-      self.onChange?()
     }
   }
   func detect() {
@@ -147,8 +151,7 @@ final class DocumentSession {
       guard let self, self.alive else { return }
       switch result {
       case .failure(let error):
-        self.detecting = false
-        self.fail(error)
+        self.acceptDetection(.failure(error), generation: token)
       case .success(let image):
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
           let regions = Result { try image.detect() }
@@ -171,9 +174,9 @@ final class DocumentSession {
     case .success(let regions):
       onRegions?(regions)
       message = localizedFormat("%ld text regions. Review before applying.", regions.count)
-    case .failure(let error): self.error = error.localizedDescription
+      onChange?()
+    case .failure(let error): fail(error)
     }
-    onChange?()
   }
   func save(
     _ url: URL, settings: SaveSettings? = nil,
@@ -183,12 +186,9 @@ final class DocumentSession {
       completion(false)
       return
     }
-    busy = true
     let settings = settings ?? saveSettings
     let options = settings.options(for: ExportFormat.forFilename(url.lastPathComponent))
-    error = nil
-    message = localized("Saving image…")
-    onChange?()
+    begin(localized("Saving image…"))
     perform({ try $0.save(url, options: options) }) { [weak self] result in
       guard let self, self.alive else {
         completion(false)
@@ -205,8 +205,7 @@ final class DocumentSession {
         self.onChange?()
         completion(true)
       case .failure(let error):
-        self.error = error.localizedDescription
-        self.onChange?()
+        self.fail(error)
         completion(false)
       }
     }

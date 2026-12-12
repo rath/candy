@@ -101,6 +101,41 @@ private var fixture: URL {
       s.save(fixture) { continuation.resume(returning: $0) }
     }
     #expect(!saved && s.dirty && s.output == nil)
+    s.clearError()
+    #expect(s.message == localized("Ready"))
+  }
+  @Test func failedOpensLeaveAReusableWindowAndRetryClearsTheError() async throws {
+    let s = DocumentSession()
+    let missing = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).png")
+    s.load(missing)
+    try await settled(s)
+    #expect(s.error != nil && s.state == nil)
+    #expect(s.source == nil && s.name == missing.lastPathComponent)
+    s.load(fixture)
+    #expect(s.error == nil && s.busy)
+    try await settled(s)
+    #expect(s.ready && s.source == fixture && s.error == nil)
+  }
+  @Test func dismissingFailuresNeverReportsAnOperationStillInProgress() async throws {
+    let s = try await loaded()
+    s.apply(.resize(0, 120))
+    try await settled(s)
+    #expect(s.error != nil && s.ready)
+    s.clearError()
+    #expect(s.message == localized("Ready"))
+
+    s.fail(EngineError(message: "Previous error"))
+    s.extract(PixelRect(x: 0, y: 0, width: 10, height: 10)) { _, _, _ in }
+    #expect(s.error == nil && s.busy)
+    try await settled(s)
+    #expect(s.message == localized("Selection extracted") && s.error == nil)
+    s.extract(PixelRect(x: 0, y: 0, width: 0, height: 1)) { _, _, _ in
+      Issue.record("An empty selection should fail")
+    }
+    try await settled(s)
+    #expect(s.error != nil && s.ready)
+    s.clearError()
+    #expect(s.message == localized("Ready"))
   }
   @Test func successfulSavesRememberOptionsOnlyInTheirDocument() async throws {
     let s = try await loaded()
