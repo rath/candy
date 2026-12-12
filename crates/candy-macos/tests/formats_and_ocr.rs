@@ -51,6 +51,27 @@ fn bytes_decode_like_files_without_a_format_hint() {
 }
 
 #[test]
+fn inspection_returns_matching_headers_and_full_resolution_pixels() {
+    for name in [
+        "orientation6.jpg",
+        "sample.svg",
+        "sample.png",
+        "sample.heic",
+    ] {
+        let path = fixture(name);
+        let inspection = candy_macos::inspect_with_pixels(&path).unwrap();
+        assert_eq!(
+            inspection.file_size,
+            std::fs::metadata(&path).unwrap().len()
+        );
+        assert_eq!(inspection.metadata, candy_macos::inspect(&path).unwrap());
+        let image = inspection.pixels.unwrap();
+        assert_eq!(image.dimensions(), inspection.metadata.display_dimensions());
+        assert_eq!(image, candy_macos::load(&path).unwrap(), "{name}");
+    }
+}
+
+#[test]
 fn filename_type_hints_do_not_override_the_contents() {
     // Paths pass their extension's type to Image I/O so camera RAW files are
     // not read as their TIFF thumbnail. A wrong extension must still decode.
@@ -358,6 +379,15 @@ fn preview_preserves_straight_alpha_and_rejects_oversized_sources() {
     jpeg[sof + 5..sof + 9].copy_from_slice(&[0x27, 0x10, 0x27, 0x10]);
     let path = dir.path().join("oversized.jpg");
     std::fs::write(&path, jpeg).unwrap();
+    let inspection = candy_macos::inspect_with_pixels(&path).unwrap();
+    assert_eq!(inspection.metadata.display_dimensions(), (10000, 10000));
+    assert!(
+        inspection
+            .pixels
+            .unwrap_err()
+            .to_string()
+            .contains("64-megapixel")
+    );
     assert!(
         candy_macos::load_preview(&path, 32, 32)
             .err()

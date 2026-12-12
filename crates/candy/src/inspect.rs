@@ -1,30 +1,31 @@
 //! `candy inspect`: stored image metadata plus statistics of the decoded pixels.
-use anyhow::{Context, Result};
+use anyhow::Result;
 use candy_core::PixelStats;
 use candy_macos::Metadata;
 use serde_json::{Value, json};
-use std::{fmt::Write, path::Path};
+use std::{fmt::Write, io::Write as _, path::Path};
 
 pub fn run(path: &Path, json: bool) -> Result<()> {
-    let size = std::fs::metadata(path)
-        .with_context(|| format!("Cannot read {}", path.display()))?
-        .len();
-    let metadata = candy_macos::inspect(path)?;
-    // Metadata comes from the headers; statistics need the full decode, which
-    // fails for formats Candy cannot edit and for images over the pixel limit.
-    let pixels = candy_macos::load(path)
+    let inspection = candy_macos::inspect_with_pixels(path)?;
+    let pixels = inspection
+        .pixels
         .map(|image| candy_core::pixel_stats(&image))
         .map_err(|error| format!("{error:#}"));
     let report = Report {
         path,
-        size,
-        metadata,
+        size: inspection.file_size,
+        metadata: inspection.metadata,
         pixels,
     };
-    if json {
-        println!("{}", serde_json::to_string_pretty(&report.json())?);
+    let output = if json {
+        serde_json::to_string_pretty(&report.json())? + "\n"
     } else {
-        print!("{}", report.text());
+        report.text()
+    };
+    if let Err(error) = std::io::stdout().lock().write_all(output.as_bytes())
+        && error.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        return Err(error.into());
     }
     Ok(())
 }
@@ -50,7 +51,7 @@ impl Report<'_> {
             "Format",
             match m.format {
                 Some(name) => format!("{name} ({})", m.uti),
-                None => format!("{} (not editable in Candy)", m.uti),
+                None => m.uti.clone(),
             },
         ));
         let mut dimensions = format!("{} × {}", m.width, m.height);
@@ -271,7 +272,7 @@ mod tests {
         assert_eq!(
             report.text(),
             "File        scan.tiff (512 bytes)\n\
-             Format      public.tiff (not editable in Candy)\n\
+             Format      public.tiff\n\
              Dimensions  10 × 20\n\
              Color       no alpha channel\n\
              Images      2\n\

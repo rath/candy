@@ -15,6 +15,30 @@ fn run(args: &[&str], input: &Path, output: &Path) -> Output {
         .args(&args[1..]);
     cmd.output().unwrap()
 }
+
+#[test]
+fn inspect_reports_oriented_pixels_and_handles_a_closed_pipe() {
+    let path = source().with_file_name("orientation6.jpg");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_candy"));
+    command.args(["inspect", "--json"]).arg(&path);
+    let result = command.output().unwrap();
+    assert!(result.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(
+        report["size_bytes"],
+        std::fs::metadata(&path).unwrap().len()
+    );
+    assert_eq!(report["width"], 1000);
+    assert_eq!(report["display_width"], 660);
+    assert_eq!(report["pixels"]["opaque"], 660_000);
+    assert!(report["pixels_error"].is_null());
+
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let result = command.stdout(writer).output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+}
+
 #[test]
 fn commands_produce_expected_images_and_protect_originals() {
     let temp = tempfile::tempdir().unwrap();

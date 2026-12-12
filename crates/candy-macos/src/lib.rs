@@ -277,17 +277,30 @@ fn decode(bytes: &[u8], hint: Option<&str>) -> Result<RgbaImage> {
     autoreleasepool(|_| {
         let (source, _, props) = open(bytes, hint)?;
         let (width, height) = source_dimensions(&props)?;
-        validate_dimensions(width, height)?;
-        let orientation =
-            property_number(&props, unsafe { kCGImagePropertyOrientation }).unwrap_or(1);
-        let cg_image = unsafe { source.image_at_index(0, None) }
-            .context("Image I/O could not decode the image")?;
-        let mut image = DynamicImage::ImageRgba8(straight_rgba(&cg_image)?);
-        if let Some(orientation) = image::metadata::Orientation::from_exif(orientation as u8) {
-            image.apply_orientation(orientation);
-        }
-        Ok(image.into_rgba8())
+        decode_source(&source, width, height, source_orientation(&props))
     })
+}
+
+fn source_orientation(props: &CFDictionary) -> u8 {
+    property_number(props, unsafe { kCGImagePropertyOrientation })
+        .filter(|o| (1..=8).contains(o))
+        .map_or(1, |o| o as u8)
+}
+
+fn decode_source(
+    source: &CGImageSource,
+    width: u32,
+    height: u32,
+    orientation: u8,
+) -> Result<RgbaImage> {
+    validate_dimensions(width, height)?;
+    let cg_image = unsafe { source.image_at_index(0, None) }
+        .context("Image I/O could not decode the image")?;
+    let mut image = DynamicImage::ImageRgba8(straight_rgba(&cg_image)?);
+    if let Some(orientation) = image::metadata::Orientation::from_exif(orientation) {
+        image.apply_orientation(orientation);
+    }
+    Ok(image.into_rgba8())
 }
 
 fn straight_rgba(cg_image: &CGImage) -> Result<RgbaImage> {
@@ -421,6 +434,42 @@ pub fn inspect(path: &Path) -> Result<Metadata> {
     })
 }
 
+/// A single read of the encoded file. Keep usable headers even when Image I/O
+/// cannot decode the pixels or the image exceeds the working size limit.
+pub struct ImageInspection {
+    pub metadata: Metadata,
+    pub file_size: u64,
+    pub pixels: Result<RgbaImage>,
+}
+
+pub fn inspect_with_pixels(path: &Path) -> Result<ImageInspection> {
+    let bytes = read(path)?;
+    let file_size = bytes.len() as u64;
+    if candy_core::svg::is_svg(path, &bytes) {
+        let image = candy_core::svg::render(&bytes, path.parent())?;
+        return Ok(ImageInspection {
+            metadata: svg_metadata(image.width(), image.height()),
+            file_size,
+            pixels: Ok(image),
+        });
+    }
+    autoreleasepool(|_| {
+        let (source, uti, props) = open(&bytes, type_hint(path).as_deref())?;
+        let metadata = native_metadata(&source, uti, &props)?;
+        let pixels = decode_source(
+            &source,
+            metadata.width,
+            metadata.height,
+            metadata.orientation,
+        );
+        Ok(ImageInspection {
+            metadata,
+            file_size,
+            pixels,
+        })
+    })
+}
+
 fn svg_metadata(width: u32, height: u32) -> Metadata {
     Metadata {
         uti: candy_core::svg::UTI.to_owned(),
@@ -441,9 +490,6 @@ fn svg_metadata(width: u32, height: u32) -> Metadata {
 
 fn native_metadata(source: &CGImageSource, uti: String, props: &CFDictionary) -> Result<Metadata> {
     let (width, height) = source_dimensions(props)?;
-    let orientation = property_number(props, unsafe { kCGImagePropertyOrientation })
-        .filter(|o| (1..=8).contains(o))
-        .map_or(1, |o| o as u8);
     let dpi = property_f64(props, unsafe { kCGImagePropertyDPIWidth })
         .zip(property_f64(props, unsafe { kCGImagePropertyDPIHeight }));
     Ok(Metadata {
@@ -451,7 +497,7 @@ fn native_metadata(source: &CGImageSource, uti: String, props: &CFDictionary) ->
         uti,
         width,
         height,
-        orientation,
+        orientation: source_orientation(props),
         color_model: property_string(props, unsafe { kCGImagePropertyColorModel }),
         depth: property_number(props, unsafe { kCGImagePropertyDepth })
             .and_then(|depth| depth.try_into().ok()),
