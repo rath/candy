@@ -225,6 +225,7 @@ impl App {
             if self.viewer && self.kind().is_some_and(Kind::is_media) {
                 let playback = self.playback.get_or_insert_with(Default::default);
                 playback.seek = playback.position;
+                playback.ended = false;
                 playback.error = None;
                 return Vec::new();
             }
@@ -310,7 +311,6 @@ impl App {
                         .and_then(|m| m.duration)
                         .unwrap_or(f64::MAX);
                     playback.position = position.clamp(0.0, duration);
-                    playback.ended = false;
                     if matches!(action, Action::Space | Action::Rescan) {
                         playback.paused = false;
                     }

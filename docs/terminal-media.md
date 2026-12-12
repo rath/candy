@@ -44,6 +44,9 @@ CLI without the audio dependency.
   Generation checks reject old frames and transfers. Pause and mute survive
   a resize. Escape, folder navigation and quit drop the worker, kill/reap its
   processes, delete temporary files and restore the terminal.
+- At the end of playback the worker releases its decoders and audio device.
+  The final frame remains available and the browser waits for input. Press
+  Space to replay, including after seeking directly to the end.
 
 The file extension controls listing, while actual streams control playback.
 Unknown durations are shown as `--:--`; corrupt files, missing tools and missing

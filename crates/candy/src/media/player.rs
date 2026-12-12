@@ -52,23 +52,7 @@ impl Player {
         );
         let worker = thread::Builder::new()
             .name("candy-media".into())
-            .spawn(move || {
-                let run = std::panic::catch_unwind(|| work(&source, &want, &updates, &stopping));
-                let error = match run {
-                    Ok(Ok(())) => return,
-                    Ok(Err(error)) => format!("{error:#}"),
-                    Err(_) => "Media decoder panicked".into(),
-                };
-                let settings = *want.lock().unwrap();
-                *updates.lock().unwrap() = Some(Update {
-                    generation: settings.generation,
-                    metadata: None,
-                    position: settings.position,
-                    frame: None,
-                    ended: false,
-                    error: Some(error),
-                });
-            })
+            .spawn(move || work(&source, &want, &updates, &stopping))
             .context("Cannot start media worker")?;
         Ok(Self {
             path,
@@ -80,7 +64,12 @@ impl Player {
     }
 
     pub fn configure(&self, settings: Settings) {
-        *self.desired.lock().unwrap() = settings;
+        let mut desired = self.desired.lock().unwrap();
+        let restart = desired.generation != settings.generation;
+        *desired = settings;
+        if restart && let Some(worker) = &self.worker {
+            worker.thread().unpark();
+        }
     }
 
     pub fn take(&self, with_frame: bool) -> Option<Update> {
@@ -99,6 +88,7 @@ impl Drop for Player {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Release);
         if let Some(worker) = self.worker.take() {
+            worker.thread().unpark();
             let _ = worker.join();
         }
     }
@@ -177,100 +167,135 @@ fn work(
     desired: &Mutex<Settings>,
     updates: &Mutex<Option<Update>>,
     cancel: &AtomicBool,
-) -> Result<()> {
-    let metadata = super::probe(path, cancel)?;
-    let mut settings = *desired.lock().unwrap();
+) {
+    let mut metadata = None;
+    while !cancel.load(Ordering::Acquire) {
+        // Attribute failures to the generation that actually ran. A seek or
+        // retry may already be waiting by the time a decoder exits.
+        let settings = *desired.lock().unwrap();
+        let run =
+            std::panic::catch_unwind(|| play(path, settings, metadata, desired, updates, cancel))
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("Media decoder panicked")));
+        metadata = match run {
+            Ok(info) => Some(info),
+            Err(error) => {
+                *updates.lock().unwrap() = Some(Update {
+                    generation: settings.generation,
+                    metadata: None,
+                    position: settings.position,
+                    frame: None,
+                    ended: false,
+                    error: Some(format!("{error:#}")),
+                });
+                None
+            }
+        };
+        // The decoders and audio device have been released. Keep the final
+        // update available without polling until a new generation or quit.
+        while !cancel.load(Ordering::Acquire)
+            && desired.lock().unwrap().generation == settings.generation
+        {
+            thread::park();
+        }
+    }
+}
+
+fn play(
+    path: &Path,
+    mut settings: Settings,
+    metadata: Option<Metadata>,
+    desired: &Mutex<Settings>,
+    updates: &Mutex<Option<Update>>,
+    cancel: &AtomicBool,
+) -> Result<Metadata> {
+    let metadata = match metadata {
+        Some(info) => info,
+        None => super::probe(path, cancel)?,
+    };
+    if cancel.load(Ordering::Acquire) || desired.lock().unwrap().generation != settings.generation {
+        return Ok(metadata);
+    }
+    let mut audio = metadata
+        .audio
+        .map(|index| {
+            Audio::start(
+                path,
+                index,
+                settings.position,
+                settings.paused,
+                settings.muted,
+            )
+        })
+        .transpose()?;
+    let mut video = metadata
+        .video
+        .as_ref()
+        .map(|video| Video::start(path, video, settings))
+        .transpose()?;
+    let mut elapsed = 0.0;
+    let mut last = Instant::now();
     loop {
         if cancel.load(Ordering::Acquire) {
-            return Ok(());
+            break;
         }
-        let mut audio = metadata
-            .audio
-            .map(|index| {
-                Audio::start(
-                    path,
-                    index,
-                    settings.position,
-                    settings.paused,
-                    settings.muted,
-                )
-            })
-            .transpose()?;
-        let mut video = metadata
-            .video
-            .as_ref()
-            .map(|video| Video::start(path, video, settings))
-            .transpose()?;
-        let mut elapsed = 0.0;
-        let mut last = Instant::now();
-        let mut ended = false;
-        loop {
-            if cancel.load(Ordering::Acquire) {
-                return Ok(());
-            }
-            let next = *desired.lock().unwrap();
-            if next.generation != settings.generation {
-                settings = next;
-                break;
-            }
-            // The monotonic fallback is used only when the file has no audio.
-            let now = Instant::now();
-            if audio.is_none() && !settings.paused && !ended {
-                elapsed += now.duration_since(last).as_secs_f64();
-            }
-            last = now;
-            settings.paused = next.paused;
-            settings.muted = next.muted;
-            if let Some(audio) = &mut audio {
-                audio.controls(settings.paused || ended, settings.muted);
-                if !ended {
-                    audio.pump()?;
-                }
-                elapsed = elapsed.max(audio.seconds());
-            }
-            let frame = if !ended {
-                video
-                    .as_mut()
-                    .map(|v| v.pump(elapsed))
-                    .transpose()?
-                    .flatten()
-            } else {
-                None
-            };
-            ended |= audio.as_ref().is_none_or(Audio::finished)
-                && video
-                    .as_ref()
-                    .is_none_or(|v| v.ended && elapsed >= v.index as f64 / f64::from(super::FPS));
-            let position = settings.position + elapsed;
-            let position = metadata.duration.map_or(position, |d| position.min(d));
-            let mut latest = updates.lock().unwrap();
-            let pending = latest
-                .take()
-                .filter(|u| u.generation == settings.generation)
-                .and_then(|u| u.frame);
-            *latest = Some(Update {
-                generation: settings.generation,
-                metadata: Some(metadata.clone()),
-                position,
-                frame: frame.or(pending),
-                ended,
-                error: None,
-            });
-            drop(latest);
-            let interval = Duration::from_millis(5);
-            if let Some(video) = video
+        let next = *desired.lock().unwrap();
+        if next.generation != settings.generation {
+            break;
+        }
+        // The monotonic fallback is used only when the file has no audio.
+        let now = Instant::now();
+        if audio.is_none() && !settings.paused {
+            elapsed += now.duration_since(last).as_secs_f64();
+        }
+        last = now;
+        settings.paused = next.paused;
+        settings.muted = next.muted;
+        if let Some(audio) = &mut audio {
+            audio.controls(settings.paused, settings.muted);
+            audio.pump()?;
+            elapsed = elapsed.max(audio.seconds());
+        }
+        let frame = video
+            .as_mut()
+            .map(|v| v.pump(elapsed))
+            .transpose()?
+            .flatten();
+        let ended = audio.as_ref().is_none_or(Audio::finished)
+            && video
                 .as_ref()
-                .filter(|v| !v.ended && v.filled < v.bytes.len())
-            {
-                // A frame spans many pipe writes. Wake on data instead of
-                // adding a full sleep to every partially received frame.
-                video.process.wait_readable(interval)?;
-            } else {
-                // Complete frames wait on the playback clock. Do not spin on
-                // a readable pipe while paused or ahead of the next deadline.
-                thread::sleep(interval);
-            }
+                .is_none_or(|v| v.ended && elapsed >= v.index as f64 / f64::from(super::FPS));
+        let position = settings.position + elapsed;
+        let position = metadata.duration.map_or(position, |d| position.min(d));
+        let mut latest = updates.lock().unwrap();
+        let pending = latest
+            .take()
+            .filter(|u| u.generation == settings.generation)
+            .and_then(|u| u.frame);
+        *latest = Some(Update {
+            generation: settings.generation,
+            metadata: Some(metadata.clone()),
+            position,
+            frame: frame.or(pending),
+            ended,
+            error: None,
+        });
+        drop(latest);
+        if ended {
+            break;
         }
-        // Dropping both decoders kills and reaps them before the next seek/resize starts.
+        let interval = Duration::from_millis(5);
+        if let Some(video) = video
+            .as_ref()
+            .filter(|v| !v.ended && v.filled < v.bytes.len())
+        {
+            // A frame spans many pipe writes. Wake on data instead of
+            // adding a full sleep to every partially received frame.
+            video.process.wait_readable(interval)?;
+        } else {
+            // Complete frames wait on the playback clock. Do not spin on
+            // a readable pipe while paused or ahead of the next deadline.
+            thread::sleep(interval);
+        }
     }
+    Ok(metadata)
 }

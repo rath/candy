@@ -369,7 +369,9 @@ impl Session {
                 .chain((!self.pending.is_empty()).then_some(Duration::from_millis(10)))
                 .min();
             #[cfg(feature = "media")]
-            let timeout = if self.player.is_some() {
+            let playing = self.player.is_some() && app.playback.as_ref().is_some_and(|s| !s.ended);
+            #[cfg(feature = "media")]
+            let timeout = if playing {
                 Some(
                     timeout
                         .unwrap_or(Duration::MAX)
@@ -385,7 +387,7 @@ impl Session {
                 Ok(message) => return Ok(Some(message)),
                 Err(RecvTimeoutError::Timeout) => {
                     #[cfg(feature = "media")]
-                    if self.player.is_some() {
+                    if playing {
                         return Ok(None);
                     }
                     if redraw.is_some_and(|deadline| Instant::now() >= deadline) {

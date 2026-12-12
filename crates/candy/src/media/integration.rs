@@ -190,6 +190,48 @@ fn ffmpeg_full_resolution_playback_keeps_up_with_the_clock() {
 
 #[test]
 #[ignore = "requires ffmpeg and ffprobe on PATH"]
+fn ffmpeg_retry_after_failure_and_replay_after_eof() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source.mp4");
+    let mut want = settings();
+    let player = Player::start(source.clone(), want).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while player.take(false).is_none_or(|u| u.error.is_none()) {
+        assert!(Instant::now() < deadline, "missing file did not fail");
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    // Retry can arrive after the worker has published an error but before
+    // the UI reads it. An old failure must not strand the new generation.
+    movie(&source);
+    want.generation += 1;
+    want.position = 4.0;
+    player.configure(want);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(update) = player.take(false)
+            && update.generation == want.generation
+        {
+            assert!(update.error.is_none(), "{:?}", update.error);
+            if update.ended {
+                break;
+            }
+        }
+        assert!(Instant::now() < deadline, "retry did not reach EOF");
+        thread::sleep(Duration::from_millis(10));
+    }
+    want.generation += 1;
+    want.position = 0.0;
+    player.configure(want);
+    let update = next(&player, |u| {
+        u.generation == want.generation && u.frame.is_some()
+    });
+    assert!(!update.ended);
+    assert_eq!(update.position, 0.0);
+}
+
+#[test]
+#[ignore = "requires ffmpeg and ffprobe on PATH"]
 fn ffmpeg_player_seeks_pauses_and_exits_without_waiting_for_eof() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("source.mp4");

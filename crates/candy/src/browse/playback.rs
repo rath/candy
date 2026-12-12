@@ -141,6 +141,8 @@ pub(super) fn draw(frame: &mut Frame, app: &App, state: &State, shown: Option<vi
         view::centered_text(frame, pane, "Audio");
     } else if let Some(shown) = shown.filter(|s| s.generation == app.generation) {
         view::draw_image(frame, pane, shown.id, shown.columns, shown.rows);
+    } else if state.ended {
+        view::centered_text(frame, pane, "End of video — Space to replay");
     } else {
         view::centered_text(frame, pane, "Loading…");
     }
@@ -179,19 +181,34 @@ pub(super) fn draw(frame: &mut Frame, app: &App, state: &State, shown: Option<vi
         );
     }
     if area.height >= 4 {
-        let hint = [
-            "Space pause/play  ←/→ seek 5s  m mute  ↑/↓ file  Esc back  ? help  q quit",
-            "Space pause/play  ←/→ seek  m mute  Esc back  ? q",
-            "Space toggle  ←/→ seek  Esc back  ? q",
-            "Space toggle  Esc back  ? q",
-            "Space  Esc back  ? q",
-            "Esc back ? q",
-            "Esc ? q",
-            "q",
-        ]
-        .into_iter()
-        .find(|hint| Line::raw(*hint).width() <= usize::from(area.width))
-        .unwrap_or("");
+        let hints: &[&str] = if state.error.is_some() {
+            &[
+                "r retry  ↑/↓ file  Esc back  ? help  q quit",
+                "r retry  Esc back  ? q",
+                "r  Esc back  ? q",
+            ]
+        } else if state.ended {
+            &[
+                "Space replay  ←/→ seek 5s  m mute  ↑/↓ file  Esc back  ? help  q quit",
+                "Space replay  ←/→ seek  Esc back  ? q",
+                "Space replay  Esc back  ? q",
+                "Space  Esc back  ? q",
+            ]
+        } else {
+            &[
+                "Space pause/play  ←/→ seek 5s  m mute  ↑/↓ file  Esc back  ? help  q quit",
+                "Space pause/play  ←/→ seek  m mute  Esc back  ? q",
+                "Space toggle  ←/→ seek  Esc back  ? q",
+                "Space toggle  Esc back  ? q",
+                "Space  Esc back  ? q",
+            ]
+        };
+        let hint = hints
+            .iter()
+            .copied()
+            .chain(["Esc back ? q", "Esc ? q", "q"])
+            .find(|hint| Line::raw(*hint).width() <= usize::from(area.width))
+            .unwrap_or("");
         frame.render_widget(
             Line::raw(hint),
             Rect::new(area.x, area.bottom() - 1, area.width, 1),
@@ -312,6 +329,43 @@ mod tests {
         app.update(Action::Mute);
         assert!(!app.muted);
         assert!(!sample_app(&["other.mp3"]).muted);
+    }
+
+    #[test]
+    fn seeking_to_eof_without_a_frame_offers_replay_and_restarts_the_clock() {
+        let mut app = sample_app(&["movie.mp4"]);
+        app.update(Action::Resize(Screen {
+            columns: 80,
+            rows: 12,
+            ..Screen::default()
+        }));
+        app.update(Action::Activate);
+        let state = app.playback.as_mut().unwrap();
+        state.position = 5.0;
+        state.ended = true;
+        let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        terminal
+            .draw(|f| draw(f, &app, app.playback.as_ref().unwrap(), None))
+            .unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(text.contains("Space to replay") && text.contains("Space replay"));
+        assert!(!text.contains("Loading"));
+        app.update(Action::Space);
+        let state = app.playback.as_ref().unwrap();
+        assert!(!state.ended && !state.paused);
+        assert_eq!(state.seek, 0.0);
+        app.playback.as_mut().unwrap().ended = true;
+        app.update(Action::Resize(Screen {
+            rows: 13,
+            ..app.screen
+        }));
+        assert!(!app.playback.unwrap().ended);
     }
 
     #[test]
