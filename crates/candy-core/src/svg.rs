@@ -215,7 +215,14 @@ fn raster_size(size: usvg::Size) -> Result<(u32, u32)> {
         };
         scaled.max(1.0) as u32
     };
-    let (width, height) = (side(w), side(h));
+    let (mut width, mut height) = (side(w), side(h));
+    // Rounding a fractional size or enforcing a one-pixel minimum on the
+    // short side can push an otherwise valid area over the limit.
+    if width >= height {
+        width = width.min((MAX_PIXELS / u64::from(height)) as u32);
+    } else {
+        height = height.min((MAX_PIXELS / u64::from(width)) as u32);
+    }
     validate_dimensions(width, height)?;
     Ok((width, height))
 }
@@ -260,6 +267,15 @@ mod tests {
         let size = |w, h| usvg::Size::from_wh(w, h).unwrap();
         assert_eq!(raster_size(size(2048.0, 10.5)).unwrap(), (2048, 11));
         assert_eq!(raster_size(size(1024.0, 1024.0)).unwrap(), (1024, 1024));
+        // The fractional area fits, but rounding both dimensions up would
+        // exceed the limit. An extreme aspect ratio also needs one whole
+        // pixel along its short side.
+        assert_eq!(raster_size(size(8192.5, 8191.5)).unwrap(), (8192, 8192));
+        assert_eq!(raster_size(size(8191.5, 8192.5)).unwrap(), (8192, 8192));
+        assert_eq!(
+            raster_size(size(100_000_000.0, 0.5)).unwrap(),
+            (MAX_PIXELS as u32, 1)
+        );
         let (w, h) = raster_size(size(20000.0, 30000.0)).unwrap();
         assert!(u64::from(w) * u64::from(h) <= MAX_PIXELS, "{w}x{h}");
         assert!(
