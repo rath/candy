@@ -23,6 +23,12 @@ python3 -m http.server 4180 --directory site
 Visit http://localhost:4180, http://localhost:4180/ko/ and
 http://localhost:4180/ja/.
 
+Run `python3 scripts/check-site.py` for an offline check of local files, page
+anchors, canonical and alternate URLs, sitemap dates, download versions and
+visible FAQ text against the structured data. The Website workflow runs the
+same check and `node --check site/assets/site.js` on relevant pull requests
+and before deployment. Pull requests only run checks.
+
 ## Publish
 
 Pushing `main` publishes the site. The `Website` workflow
