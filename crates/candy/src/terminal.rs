@@ -202,14 +202,7 @@ pub fn display(image: &RgbaImage) -> Result<()> {
         ensure_passthrough()?;
     }
     let size = window_size();
-    // Placeholder rows and columns are numbered by diacritics, which bounds the grid.
-    let limit = if tmux {
-        DIACRITICS.len() as u32
-    } else {
-        u32::MAX
-    };
-    let cols = u32::from(size.ws_col).max(20).min(limit);
-    let rows = u32::from(size.ws_row).max(10).saturating_sub(3).min(limit);
+    let (cols, rows) = preview_cells(&size, tmux);
     let (cell_width, cell_height) = cell_size(&size);
     let (pixel_width, pixel_height) = (cols * cell_width, rows * cell_height);
     let preview = candy_core::preview(image, pixel_width, pixel_height)?;
@@ -229,6 +222,21 @@ pub fn display(image: &RgbaImage) -> Result<()> {
     .context("Cannot write image to terminal")?;
     stdout.flush()?;
     Ok(())
+}
+
+fn preview_cells(size: &libc::winsize, tmux: bool) -> (u32, u32) {
+    // Only zero means the tty omitted a measurement. Enlarging a known small
+    // pane to the fallback size would wrap its placeholder rows.
+    let cols = if size.ws_col == 0 { 20 } else { size.ws_col };
+    let rows = if size.ws_row == 0 { 10 } else { size.ws_row };
+    // Leave room for the shell and keep tmux coordinates encodable.
+    let rows = rows.saturating_sub(3).max(1);
+    let limit = if tmux {
+        DIACRITICS.len() as u16
+    } else {
+        u16::MAX
+    };
+    (cols.min(limit).into(), rows.min(limit).into())
 }
 
 pub(crate) fn window_size() -> libc::winsize {
@@ -701,6 +709,24 @@ mod tests {
         ] {
             assert_eq!(xtversion(bytes).is_some_and(placeholder_terminal), expected);
         }
+    }
+
+    #[test]
+    fn one_shot_previews_respect_small_panes_and_missing_measurements() {
+        let size = |ws_col, ws_row| libc::winsize {
+            ws_col,
+            ws_row,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        for tmux in [false, true] {
+            assert_eq!(preview_cells(&size(12, 8), tmux), (12, 5));
+            assert_eq!(preview_cells(&size(1, 2), tmux), (1, 1));
+            assert_eq!(preview_cells(&size(0, 5), tmux), (20, 2));
+            assert_eq!(preview_cells(&size(9, 0), tmux), (9, 7));
+        }
+        assert_eq!(preview_cells(&size(500, 405), true), (297, 297));
+        assert_eq!(preview_cells(&size(500, 405), false), (500, 402));
     }
 
     #[test]
