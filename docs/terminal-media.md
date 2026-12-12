@@ -28,6 +28,9 @@ CLI without the audio dependency.
   sample clock. It never waits for the decoding thread. Underruns stall media
   time; mute consumes samples normally; pause consumes none. Output latency is
   subtracted from the video clock. Silent video uses a monotonic clock.
+- Pressing `m` during playback toggles mute for the rest of the browser session.
+  Switching files or returning to the list keeps that choice. A new browser
+  session starts with sound enabled.
 - Video keeps only the latest due frame. A slow terminal cannot create an
   unbounded frame queue. The main thread alone transmits graphics, using the
   existing quiet Kitty commands, synchronized drawing and tmux passthrough.

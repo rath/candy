@@ -20,7 +20,6 @@ pub(super) struct State {
     pub position: f64,
     pub seek: f64,
     pub paused: bool,
-    pub muted: bool,
     pub ended: bool,
     pub error: Option<String>,
 }
@@ -52,7 +51,7 @@ impl Session {
             generation: app.generation,
             position: state.seek,
             paused: state.paused,
-            muted: state.muted,
+            muted: app.muted,
         };
         if self.player.as_ref().is_some_and(|p| p.path != path) {
             self.player = None;
@@ -163,7 +162,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App, state: &State, shown: Option<vi
             .and_then(|m| m.duration)
             .map(media::timestamp)
             .unwrap_or_else(|| "--:--".into());
-        let sound = if state.muted {
+        let sound = if app.muted {
             " · Muted"
         } else if state.metadata.as_ref().is_some_and(|m| m.audio.is_none()) {
             " · No audio"
@@ -284,14 +283,14 @@ mod tests {
         app.update(Action::Next);
         assert_eq!(app.selected, 0);
         let state = app.playback.as_ref().unwrap();
-        assert!(state.paused && state.muted);
+        assert!(state.paused && app.muted);
         assert_eq!(state.seek, 17.0);
         app.update(Action::Resize(Screen {
             columns: 40,
             ..app.screen
         }));
         let state = app.playback.as_ref().unwrap();
-        assert!(state.paused && state.muted);
+        assert!(state.paused && app.muted);
         assert_eq!(state.seek, 17.0);
         app.update(Action::Next);
         assert_eq!(app.playback.as_ref().unwrap().seek, 20.0);
@@ -303,8 +302,16 @@ mod tests {
         app.update(Action::Down);
         assert_eq!(app.selected, 1);
         assert_eq!(app.playback.as_ref().unwrap().position, 0.0);
+        assert!(app.muted);
+        app.update(Action::Down);
+        assert!(app.playback.is_none() && app.muted);
         app.update(Action::Escape);
-        assert!(app.playback.is_none());
+        app.update(Action::First);
+        app.update(Action::Activate);
+        assert!(app.playback.is_some() && app.muted);
+        app.update(Action::Mute);
+        assert!(!app.muted);
+        assert!(!sample_app(&["other.mp3"]).muted);
     }
 
     #[test]

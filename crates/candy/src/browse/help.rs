@@ -30,7 +30,7 @@ const BINDINGS: &[(&str, &str)] = &[
     #[cfg(feature = "media")]
     ("Left/h Right/l", "Seek 5 seconds while playing"),
     #[cfg(feature = "media")]
-    ("m", "Mute/unmute while playing"),
+    ("m while playing", "Toggle mute for this browser session"),
     #[cfg(feature = "media")]
     ("Home / r", "Restart current media"),
     #[cfg(feature = "media")]

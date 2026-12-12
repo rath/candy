@@ -100,6 +100,8 @@ pub(super) struct App {
     loading_since: Option<Instant>,
     viewer: bool,
     #[cfg(feature = "media")]
+    pub muted: bool,
+    #[cfg(feature = "media")]
     pub playback: Option<super::playback::State>,
 }
 
@@ -120,6 +122,8 @@ impl App {
             help: None,
             loading_since: None,
             viewer: false,
+            #[cfg(feature = "media")]
+            muted: false,
             #[cfg(feature = "media")]
             playback: None,
         }
@@ -287,7 +291,7 @@ impl App {
                     return Vec::new();
                 }
                 Action::Mute => {
-                    playback.muted = !playback.muted;
+                    self.muted = !self.muted;
                     return Vec::new();
                 }
                 Action::Previous
