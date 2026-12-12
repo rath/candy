@@ -79,7 +79,7 @@ Candy follows the system appearance (light/dark) and system language (English, K
 ## Original File Protection & Privacy
 
 - **GUI save safety**: First Save always prompts for a new destination and refuses to overwrite the original input path, including symlink and hardlink aliases. Subsequent saves update the newly created copy. Saves encode to a temporary file before atomic replacement. Closing unsaved documents prompts to save or discard.
-- **CLI save safety**: Editing commands write to `-o <path>`. `--force` allows overwriting an existing separate output file, never the input file. Only an explicit `-i` / `--in-place` overwrites the input (via atomic replacement preserving file permissions and following symlinks to their targets).
+- **CLI save safety**: Editing commands write to `-o <path>`. `--force` permits replacing a separate output. Only an explicit `-i` / `--in-place` replaces the input, preserving permissions and following symlinks to their targets. Re-encoding drops source metadata. Use a separate output for format conversions and multi-image files because Candy edits only the first image or frame.
 - **Privacy**: All decoding, editing, Apple Vision text-region detection, and encoding run 100% locally on the Mac. No network requests, telemetry, accounts, cloud storage, or remote AI APIs exist in the app or CLI.
 
 ## Terminal Workflow & CLI Reference
@@ -157,7 +157,8 @@ candy flatten logo.png --background '#ffffff' -o flat.jpg
 - **Open**: Anything macOS Image I/O decodes on the user's Mac — PNG, JPEG, WebP, HEIC/HEIF, AVIF, GIF, TIFF, BMP, JPEG 2000, PSD, TGA, ICO, ICNS, OpenEXR, Radiance HDR, PBM, full-resolution camera RAW and DNG (recognized by extension), and JPEG XL on macOS 26+ — plus SVG and SVGZ rasterized with bundled `resvg` (longer side at least 1024 px, system fonts loaded for text, embedded raster images inside SVGs skipped).
 - **Save**: PNG, JPEG, HEIC, WebP (lossless or lossy; encoder bundled), AVIF (requires macOS Image I/O AVIF encoder, verified on macOS 26), TIFF (LZW), GIF (256 colors), BMP, JPEG 2000, TGA.
 - **Color & metadata**: Edited as 8-bit sRGB RGBA. EXIF orientation is applied on load; source metadata, HDR data, and wide-gamut color profiles are not retained on export. JPEG flattens alpha onto white.
-- **Limits**: ~64 megapixels maximum image size; 512 MiB maximum encoded file or stdin input; 32 MiB maximum decoded XML for SVG/SVGZ; 16,383 px per side limit for lossy WebP; 4096 px per side display preview cap (all edits and exports operate on full-resolution pixels); image previews and edits use the first frame/image only; video and audio playback is separate.
+- **Input and preview limits**: Candy edits up to about 64 megapixels. Encoded files and stdin are limited to 512 MiB. SVG/SVGZ has a 32 MiB decoded XML budget including nested SVGs. The app displays a preview up to 4096 px per side. Edits and exports use the full resolution of the first image or frame. Video and audio playback is separate.
+- **Export limits**: Allow up to 16,383 px per side for lossy WebP, 16,384 for lossless WebP and 65,535 for JPEG, GIF or TGA. The overall pixel limit still applies.
 
 ## Architecture
 

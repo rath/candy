@@ -85,8 +85,9 @@ live in the SwiftPM package under `macos`.
   permissions and resolving a symlink to its target first.
 - Keep alpha-aware compositing and resize behavior. Removing alpha means
   compositing onto a color, not simply dropping the alpha channel.
-- Saving routes by extension through `candy_macos::save`: PNG, JPEG, WebP, GIF
-  and TGA use the `image` crate in `candy-core`; HEIC, AVIF, TIFF, BMP and
+- Saving routes by extension through `candy_macos::save`. In `candy-core`, PNG,
+  JPEG, lossless WebP and TGA use `image`, lossy WebP uses `webp`, and GIF uses
+  `gif` to reserve the transparent palette index. HEIC, AVIF, TIFF, BMP and
   JPEG 2000 use Image I/O. Image I/O cannot read the alpha BMP the `image` crate
   writes, and AVIF encoding exists only on newer macOS, so check `can_encode`
   instead of assuming. Loading a path passes its extension's type to Image I/O
