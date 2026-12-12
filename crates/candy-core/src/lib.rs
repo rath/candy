@@ -461,7 +461,7 @@ pub fn pixel_stats(image: &RgbaImage) -> PixelStats {
 pub fn parse_background(s: &str) -> Result<[u8; 3]> {
     let hex = s.strip_prefix('#').unwrap_or(s);
     ensure!(
-        hex.len() == 6 && hex.is_ascii(),
+        hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()),
         "Use a six-digit color, such as #ffffff"
     );
     Ok([
@@ -865,6 +865,16 @@ mod tests {
         assert_eq!(resized[(0, 0)][1], 0);
         assert_eq!(resized[(0, 1023)][1], 240);
         assert!(resized.pixels().all(|p| p[2] == 64 && p[3] == 128));
+    }
+
+    #[test]
+    fn backgrounds_accept_only_six_hex_digits_with_optional_hash() {
+        for color in ["#fF00aC", "ff00ac"] {
+            assert_eq!(parse_background(color).unwrap(), [255, 0, 172]);
+        }
+        for invalid in ["+f+f+f", "#ff+0ff", "#abc", "11223344", "00é00", "zzzzzz"] {
+            assert!(parse_background(invalid).is_err(), "{invalid}");
+        }
     }
 
     #[test]
