@@ -691,6 +691,46 @@ impl image::GenericImageView for JpegSource<'_> {
     }
 }
 
+fn encode_gif(image: &RgbaImage, writer: impl Write) -> Result<()> {
+    let width = image.width().try_into()?;
+    let height = image.height().try_into()?;
+    // GIF has one transparent index. Hidden colors must not influence the
+    // quantized palette, even when the source retains straight-alpha RGB.
+    let mut pixels = image.clone();
+    for pixel in pixels.pixels_mut() {
+        if pixel[3] < 128 {
+            *pixel = Rgba([0; 4]);
+        } else {
+            pixel[3] = 255;
+        }
+    }
+    let mut frame = gif::Frame::from_rgba_speed(width, height, &mut pixels, 10);
+    drop(pixels);
+    frame.dispose = gif::DisposalMethod::Background;
+    // With more than 256 colors, the quantizer can map an opaque pixel to
+    // the transparent index. Move those pixels to the nearest visible color.
+    if let (Some(transparent), Some(palette)) = (frame.transparent, &frame.palette) {
+        let colors = palette.as_chunks::<3>().0;
+        let clear = usize::from(transparent);
+        let nearest = (0..colors.len()).filter(|&i| i != clear).min_by_key(|&i| {
+            (0..3)
+                .map(|c| u32::from(colors[i][c].abs_diff(colors[clear][c])).pow(2))
+                .sum::<u32>()
+        });
+        if let Some(replacement) = nearest {
+            for (index, pixel) in frame.buffer.to_mut().iter_mut().zip(image.pixels()) {
+                if pixel[3] >= 128 && *index == transparent {
+                    *index = replacement as u8;
+                }
+            }
+        }
+    }
+    let mut encoder = gif::Encoder::new(writer, width, height, &[])?;
+    encoder.write_frame(&frame)?;
+    encoder.into_inner()?;
+    Ok(())
+}
+
 fn encode(
     image: &RgbaImage,
     format: ImageFormat,
@@ -714,18 +754,7 @@ fn encode(
                 .write_all(&bytes)
                 .context("Cannot write WebP output")?;
         }
-        ImageFormat::Gif => {
-            // GIF has one transparent index: pixels under 50% alpha drop out,
-            // the rest keep their own colour. Speed 10 samples the palette
-            // quickly; speed 1 would take minutes on large images.
-            let mut frame = image.clone();
-            for pixel in frame.pixels_mut() {
-                pixel[3] = if pixel[3] < 128 { 0 } else { 255 };
-            }
-            image::codecs::gif::GifEncoder::new_with_speed(&mut writer, 10)
-                .encode_frame(image::Frame::new(frame))
-                .context("GIF encoding failed")?;
-        }
+        ImageFormat::Gif => encode_gif(image, &mut writer).context("GIF encoding failed")?,
         _ => image
             .write_to(&mut writer, format)
             .context("Image encoding failed")?,

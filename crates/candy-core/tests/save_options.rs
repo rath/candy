@@ -202,6 +202,32 @@ fn invalid_options_and_encoder_failures_preserve_existing_output() {
 }
 
 #[test]
+fn gif_preserves_sparse_transparency_in_quantized_color_images() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("palette.gif");
+    for mask in [3, 255] {
+        let mut image = RgbaImage::from_fn(128, 128, |x, y| {
+            Rgba([
+                (x * 2) as u8 & mask,
+                (y * 2) as u8 & mask,
+                (x + y) as u8,
+                255,
+            ])
+        });
+        let mut outputs = Vec::new();
+        for hidden in [[254, 254, 254, 0], [27, 12, 201, 0], [0, 0, 0, 127]] {
+            image[(127, 127)] = Rgba(hidden);
+            save_atomic(&image, &path, true).unwrap();
+            let decoded = image::open(&path).unwrap().into_rgba8();
+            assert_eq!(decoded[(127, 127)][3], 0);
+            assert_eq!(decoded.pixels().filter(|p| p[3] == 0).count(), 1);
+            outputs.push(std::fs::read(&path).unwrap());
+        }
+        assert!(outputs.windows(2).all(|pair| pair[0] == pair[1]));
+    }
+}
+
+#[test]
 fn single_pixels_roundtrip_and_empty_exports_preserve_the_destination() {
     let dir = tempfile::tempdir().unwrap();
     let image = RgbaImage::from_pixel(1, 1, Rgba([128, 64, 32, 255]));
