@@ -25,7 +25,9 @@ http://localhost:4180/ja/.
 
 Run `python3 scripts/check-site.py` for an offline check of local files, page
 anchors, canonical and alternate URLs, sitemap dates, download versions and
-visible FAQ text against the structured data. The Website workflow runs the
+visible FAQ text against the structured data. It also checks both demos,
+including localized sources and posters, PNG and WebP sizes, and the duration
+and dimensions in the headers of the single-track MP4 files. The Website workflow runs the
 same check and `node --check site/assets/site.js` on relevant pull requests
 and before deployment. Pull requests only run checks.
 
@@ -57,35 +59,49 @@ Check status with `gh api repos/rath/candy/pages`. Do not assume that publishing
 files also provisions DNS.
 
 Canonical URLs, language alternates, sitemap and social metadata use the custom
-domain. The demo edits made-up scenes from `scripts/demo/scenes/`; provenance
-is recorded in `site/assets/credits.txt`.
+domain. See `site/assets/credits.txt` for the origin of the artwork and captures.
 
-## Re-record the demo
+## Re-record the editor demo
 
-The demo videos, their posters and the social cards show the real app, so a release that changes
-what the editor looks like needs a new recording. `scripts/demo/` holds everything:
+Rebuild the demo when the editor changes visually. Use a Retina display for
+native 2× controls, a release build, the `candy` browser session, Python 3.9+,
+ImageMagick and FFmpeg with ffprobe and libx264.
 
 ```sh
-scripts/build-app.sh                                   # the release build is what gets recorded
-CANDY_DEMO_DRY_RUN=1 scripts/demo/record-demo.sh       # every scene, without touching the mouse
-scripts/demo/record-demo.sh                            # takes over the mouse for about four minutes
-python3 scripts/demo/build-video.py                    # writes site/assets/candy-demo-*.mp4 and candy-editor-*
-scripts/build-og.sh                                    # the social cards use the new stills
+scripts/build-app.sh
+scripts/demo/record-demo.sh
+python3 scripts/demo/build-video.py
+scripts/build-og.sh
+python3 scripts/check-site.py
 ```
 
-`render-scenes.sh` renders the scenes at 2x in a headless browser and records, through
-`targets.js`, where each mosaic, highlight and eyedropper pick goes. `record.swift` opens each
-scene in a new Candy instance with the page's language, sets the highlighter to 40 px at 45 % and
-the mosaic to 14 px blocks through accessibility, then moves the real pointer through the edits
-while ScreenCaptureKit records the display with every other window excluded. Capture the display,
-not Candy's windows: a filter that names the window makes macOS draw a sharing badge over the
-window buttons. Raw movies and stills stay in `.impeccable/review/demo/` (ignored), so
-`build-video.py` can be tuned without recording again.
+`render-scenes.sh` renders `scenes/ferry.html` in English, Korean and Japanese
+with the installed `agent-browser` CLI. It uses the same headed session as the
+social cards. Keep this session separate from personal browsing. The ticket
+uses the fictional coastline from `scripts/fixture-assets/`. At 2× the input
+is 1640 × 1120 px. The text bounds in `targets.js` determine the mosaic box
+and highlighter path, and a point in the water supplies the color sample.
 
-The recording moves the pointer and brings Candy to the front, which the native UI rules
-otherwise forbid: run it only after the user has agreed to leave the Mac alone, and check each
-language in the output before committing. Update `site/assets/credits.txt` with the version and
-date, and the `width`/`height` of the video and images if the window size changes.
+`offscreen.sh` builds a background-only harness using the CandyKit sources,
+the release Rust library and the app's translations. `offscreen.swift` loads
+the ticket into a real editor, sends events directly to its canvas and draws
+the AppKit window hierarchy into 1720 × 1480 bitmaps. The window stays hidden,
+so macOS draws the inactive title-bar controls. No desktop capture, pointer
+movement or accessibility access is needed. The harness leaves running Candy
+instances alone.
+
+Raw files stay under `.impeccable/review/demo/<lang>/`. Pass the same optional
+work directory to both recording and encoding scripts to change that location.
+For a single language, use `CANDY_DEMO_LANGS=ko scripts/demo/record-demo.sh`
+and `python3 scripts/demo/build-video.py --langs ko`. To adjust timing without
+rendering again, edit the holds in `build-video.py` and rerun the encoder.
+
+Inspect each language at phone and desktop widths. Confirm that the full code
+is pixelated, the time is readable and the loupe stays inside the image.
+The finished edit should match the poster and both ends of the loop.
+Refresh the dates, descriptions and duration in HTML, JSON-LD and
+`site/sitemap.xml`, and record the build and artwork in `site/assets/credits.txt`.
+Update image and video dimensions if the window size changes.
 
 ## Terminal browser recording
 

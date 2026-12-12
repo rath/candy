@@ -46,7 +46,7 @@ fi
 
 for candy_language in en ko ja; do
     agent-browser --headed --session candy open "${candy_preview_url%/}/scripts/og/?lang=$candy_language"
-    agent-browser --headed --session candy set viewport 1200 630
+    agent-browser --headed --session candy set viewport 1200 630 1
     agent-browser --headed --session candy eval \
         'document.fonts.ready.then(() => Promise.all(Array.from(document.images, image => image.decode())))' >/dev/null
     agent-browser --headed --session candy screenshot '#card' "$candy_tmp/og-$candy_language.png"

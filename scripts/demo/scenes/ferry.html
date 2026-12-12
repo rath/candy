@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Marea · Capri</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      display: grid;
+      grid-template-columns: 430px 390px;
+      margin: 0;
+      color: #102d50;
+      background: #fffaf0;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    main { padding: 34px 36px 0; }
+    header, h1, .docks, footer { display: flex; align-items: center; justify-content: space-between; }
+    header { font-size: 18px; font-weight: 600; }
+    .mark { display: flex; align-items: center; gap: 10px; }
+    .mark strong { font: bold italic 34px/1 Georgia, serif; letter-spacing: -2px; }
+    h1 {
+      margin: 61px 0 12px;
+      font-size: 52px;
+      line-height: 1.1;
+      font-weight: 750;
+      letter-spacing: -.05em;
+    }
+    :lang(ko) h1 { font-size: 51px; }
+    :lang(ja) h1 { font-size: 43px; }
+    time { font-size: 24px; font-weight: 500; }
+    .docks { margin: 42px 0 32px; border-top: 1px solid #b1bdbe; padding-top: 28px; }
+    .label { font-size: 18px; color: #466374; font-weight: 550; }
+    .number { display: block; margin-top: 4px; font-size: 54px; letter-spacing: -.04em; line-height: 1.15; }
+    .docks div + div { min-width: 92px; }
+    footer { border-top: 2px dashed #aab8ba; padding-top: 27px; }
+    code { display: block; width: max-content; font: bold 32px/1.3 ui-monospace, monospace; letter-spacing: .04em; margin-top: 5px; }
+    img { display: block; width: 390px; height: 560px; object-fit: cover; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="mark">
+        <svg width="48" height="40" viewBox="0 0 48 40" aria-hidden="true">
+          <path fill="#ef6543" d="M7 18a17 17 0 1 1 34 0Z" />
+          <path stroke="#007986" stroke-width="4" fill="none" d="M1 24 q6-4 12 0t11 0t11 0t12 0 M1 33 q6-4 12 0t11 0t11 0t12 0" />
+        </svg>
+        <strong>Marea</strong>
+      </div>
+      <span data-ko="승선권" data-ja="乗船券">Boarding pass</span>
+    </header>
+    <h1>
+      <span data-ko="나폴리" data-ja="ナポリ">Naples</span>
+      <svg width="44" height="32" viewBox="0 0 44 32" aria-hidden="true">
+        <path d="M1 16h39M26 2l14 14-14 14" stroke="#007986" stroke-width="4" fill="none" />
+      </svg>
+      <span data-ko="카프리" data-ja="カプリ">Capri</span>
+    </h1>
+    <time datetime="2027-06-12" data-ko="6월 12일 토요일" data-ja="6月12日（土）">Saturday, June 12</time>
+    <div class="docks">
+      <div>
+        <span class="label" data-ko="출항 시각" data-ja="出航時刻">Departure</span>
+        <strong class="number" id="time">09:40</strong>
+      </div>
+      <div>
+        <span class="label" data-ko="선착장" data-ja="のりば">Pier</span>
+        <strong class="number">04</strong>
+      </div>
+    </div>
+    <footer>
+      <div>
+        <span class="label" data-ko="예약 번호" data-ja="予約番号">Booking reference</span>
+        <code id="booking">V8K6Q2N4</code>
+      </div>
+      <svg width="84" height="72" viewBox="0 0 84 72" aria-hidden="true">
+        <g stroke="#007986" fill="none" stroke-width="3.5" stroke-linejoin="round">
+          <path d="M21 52 13 34l29-10 29 10-8 18M42 25v22M21 31V14h42v17M35 14V5h14v9"/>
+          <path d="M2 53q10-8 20 0t20 0t20 0t20 0M2 65q10-8 20 0t20 0t20 0t20 0"/>
+        </g>
+      </svg>
+    </footer>
+  </main>
+  <img src="../../fixture-assets/coast.jpg" alt="" />
+  <script>
+    const lang = new URLSearchParams(location.search).get("lang");
+    if (lang === "ko" || lang === "ja") {
+      document.documentElement.lang = lang;
+      document.querySelectorAll("[data-ko]").forEach(el => el.textContent = el.dataset[lang]);
+    }
+  </script>
+</body>
+</html>
