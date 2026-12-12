@@ -332,7 +332,10 @@ size. `rotate` turns a quarter turn clockwise (`--cw`) or counterclockwise
 (`--ccw`). Use `--force` to replace an existing output; it never permits overwriting
 the input. `--in-place` is the one way to change the input: the result is
 re-encoded in the file's own format and swapped in atomically, keeping the
-file's permissions and following a symlink to the file it points at. Metadata
+file's permissions and following a symlink to the file it points at. Candy
+refuses in-place edits when Image I/O reports multiple images or frames, or
+when the target extension cannot preserve the source format. Use `-o` to
+export the first frame or convert to another format. Metadata
 such as EXIF is not carried over, and lossy formats are recompressed, so prefer
 `-o` when the original matters. Run `candy --help` or `candy <command> --help`
 for details.

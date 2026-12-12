@@ -412,6 +412,23 @@ pub struct Metadata {
 }
 
 impl Metadata {
+    /// Whether saving with this extension preserves the source file format.
+    /// A filename hint alone is insufficient: Image I/O can open mislabeled files.
+    pub fn matches_export_format(&self, extension: &str) -> bool {
+        if let Some((uti, _)) = image_io_format(extension) {
+            return self.uti == uti || (uti == "public.heic" && self.uti == "public.heif");
+        }
+        self.uti
+            == match candy_core::export_format(extension) {
+                Some(image::ImageFormat::Png) => "public.png",
+                Some(image::ImageFormat::Jpeg) => "public.jpeg",
+                Some(image::ImageFormat::WebP) => "org.webmproject.webp",
+                Some(image::ImageFormat::Gif) => "com.compuserve.gif",
+                Some(image::ImageFormat::Tga) => "com.truevision.tga-image",
+                _ => return false,
+            }
+    }
+
     /// Dimensions after orientation, as `load` returns them.
     pub fn display_dimensions(&self) -> (u32, u32) {
         if self.orientation >= 5 {

@@ -184,6 +184,8 @@ fn fixtures_decode_and_every_export_format_reopens() {
         );
         let meta = candy_macos::inspect(&path).unwrap_or_else(|e| panic!("{ext}: {e:#}"));
         assert_eq!(meta.uti, uti);
+        assert!(meta.matches_export_format(ext), "{ext}");
+        assert!(!meta.matches_export_format("xyz"));
         let reopened = candy_macos::load(&path).unwrap_or_else(|e| panic!("{ext}: {e:#}"));
         assert_eq!(reopened.dimensions(), (1000, 660), "{ext}");
         if lossless {

@@ -135,6 +135,50 @@ fn in_place_replaces_the_file_behind_a_symlink_atomically() {
         "no stray temp files"
     );
 }
+
+#[test]
+fn in_place_preserves_animations_and_mislabeled_sources_but_allows_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let animation = dir.path().join("two.gif");
+    {
+        let mut encoder =
+            image::codecs::gif::GifEncoder::new(std::fs::File::create(&animation).unwrap());
+        for color in [[255, 0, 0, 255], [0, 0, 255, 255]] {
+            encoder
+                .encode_frame(image::Frame::new(image::RgbaImage::from_pixel(
+                    4,
+                    3,
+                    image::Rgba(color),
+                )))
+                .unwrap();
+        }
+    }
+    assert_eq!(candy_macos::inspect(&animation).unwrap().images, 2);
+    let mislabeled = dir.path().join("actually-png.jpg");
+    std::fs::copy(source(), &mislabeled).unwrap();
+    for (input, reason, dimensions) in [
+        (&animation, "frames", (3, 4)),
+        (&mislabeled, "format", (660, 1000)),
+    ] {
+        let original = std::fs::read(input).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_candy"))
+            .args(["rotate", "--cw", "-i"])
+            .arg(input)
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "{result:?}");
+        let message = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            message.contains(reason) && message.contains("-o"),
+            "{message}"
+        );
+        let copy = input.with_extension("png");
+        assert!(run(&["rotate", "--cw"], input, &copy).status.success());
+        assert_eq!(candy_macos::load(&copy).unwrap().dimensions(), dimensions);
+        assert_eq!(std::fs::read(input).unwrap(), original);
+    }
+}
+
 #[test]
 fn redirected_display_has_no_graphics_escape_codes() {
     let result = Command::new(env!("CARGO_BIN_EXE_candy"))

@@ -116,7 +116,7 @@ pub struct Files {
         conflicts_with = "in_place"
     )]
     pub output: Option<PathBuf>,
-    /// Replace the input file itself, re-encoded in its own format.
+    /// Replace a single-image input in its own format. Use -o for animations or conversions.
     #[arg(short, long)]
     pub in_place: bool,
     /// Replace an existing output file (never the input).
@@ -280,8 +280,28 @@ fn edit(
         ),
     };
     let options = files.save_options();
-    options.validate(&candy_core::extension(&output))?;
-    let image = candy_macos::load(&files.path)?;
+    let extension = candy_core::extension(&output);
+    options.validate(&extension)?;
+    let image = if files.in_place {
+        // Check and edit the same bytes from the resolved symlink target.
+        let inspection = candy_macos::inspect_with_pixels(&output)?;
+        ensure!(
+            inspection.metadata.images == 1,
+            "This file contains {} images or frames. Use -o to edit the first one in a separate file",
+            inspection.metadata.images
+        );
+        ensure!(
+            inspection.metadata.matches_export_format(&extension),
+            "Cannot preserve the original {} format at this path. Use -o to save a separate file",
+            inspection
+                .metadata
+                .format
+                .unwrap_or(&inspection.metadata.uti)
+        );
+        inspection.pixels?
+    } else {
+        candy_macos::load(&files.path)?
+    };
     let result = candy_core::apply(&image, &operation(&image)?)?;
     candy_macos::save_with_options(&result, &output, overwrite, options)?;
     eprintln!(
