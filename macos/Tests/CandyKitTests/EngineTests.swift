@@ -88,9 +88,30 @@ private var fixture: URL {
     s.acceptDetection(.success([PixelRect(x: 1, y: 1, width: 2, height: 2)]), generation: old)
     #expect(!received)
     try await settled(s)
+    #expect(s.generation != old && !received)
+    s.acceptDetection(.success([]), generation: old)
+    #expect(!received)
     s.invalidate()
     s.acceptDetection(.success([]), generation: s.generation)
     #expect(!received)
+  }
+  @Test(arguments: [true, false])
+  func rejectedEditsPreserveDetectionForUnchangedPixels(arrivesDuringEdit: Bool) async throws {
+    let s = try await loaded()
+    let original = s.generation
+    let boxes = [PixelRect(x: 100, y: 50, width: 72, height: 25)]
+    var received: [[PixelRect]] = []
+    s.onRegions = { received.append($0) }
+    s.apply(.resize(0, 120))
+    if arrivesDuringEdit {
+      s.acceptDetection(.success(boxes), generation: original)
+      #expect(received.isEmpty)
+    }
+    try await settled(s)
+    if !arrivesDuringEdit { s.acceptDetection(.success(boxes), generation: original) }
+    #expect(s.generation == original && !s.dirty)
+    #expect(s.error != nil && !s.detecting)
+    #expect(received == [boxes])
   }
   @Test func savingFailureKeepsDirtyAndDoesNotChooseOutput() async throws {
     let s = try await loaded()

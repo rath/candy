@@ -15,6 +15,12 @@ final class DocumentSession {
   private(set) var detecting = false
   private(set) var alive = true
   private(set) var generation: UInt64 = 0
+  /// An edit may fail without changing the image. Keep any matching Vision
+  /// result private until we know whether those pixels are still current.
+  private struct PendingEdit {
+    var detectedRegions: [PixelRect]?
+  }
+  private var pendingEdit: PendingEdit?
   var name = "Candy"
   var message = localized("Ready")
   private(set) var error: String?
@@ -26,6 +32,7 @@ final class DocumentSession {
   func invalidate() {
     alive = false
     generation += 1
+    pendingEdit = nil
     onChange = nil
     onRegions = nil
   }
@@ -100,21 +107,26 @@ final class DocumentSession {
   }
   func apply(_ edit: Edit, onSuccess: (@MainActor @Sendable () -> Void)? = nil) {
     guard ready else { return }
-    generation += 1
+    pendingEdit = PendingEdit()
     begin(localized("Applying edit…"))
     perform({ d in
       try d.apply(edit)
       return try d.render()
     }) { [weak self] result in
       guard let self, self.alive else { return }
+      let detectedRegions = self.pendingEdit?.detectedRegions
+      self.pendingEdit = nil
       self.busy = false
       switch result {
       case .success(let rendered):
+        self.generation += 1
         self.receive(rendered)
         self.message = localized("Edit applied")
         self.onChange?()
         onSuccess?()
-      case .failure(let error): self.fail(error)
+      case .failure(let error):
+        if let detectedRegions { self.onRegions?(detectedRegions) }
+        self.fail(error)
       }
     }
   }
@@ -165,6 +177,12 @@ final class DocumentSession {
   func acceptDetection(_ result: Result<[PixelRect], Error>, generation token: UInt64) {
     guard alive else { return }
     detecting = false
+    if pendingEdit != nil {
+      if token == generation, case .success(let regions) = result {
+        pendingEdit?.detectedRegions = regions
+      }
+      return
+    }
     guard token == generation else {
       message = localized("Image changed. Detect text again.")
       onChange?()
