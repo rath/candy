@@ -16,8 +16,10 @@ CLI without the audio dependency.
 - Navigating away cancels FFmpeg and FFprobe jobs for obsolete previews and
   thumbnails outside the grid cache. A canceled thumbnail can be queued again
   when it comes back into view.
-- FFmpeg applies rotation, normalizes video to 12 fps, and emits RGB24 frames
-  at the original pixel dimensions. Only directory thumbnails are reduced to
+- FFmpeg applies rotation, normalizes video to 12 fps, and emits RGB24 PPM frames
+  at the original pixel dimensions. Each frame header supplies its actual
+  dimensions, including FFmpeg's treatment of fractional rotation metadata.
+  Only directory thumbnails are reduced to
   at most 854 × 480. Frame allocations use the shared limit of `64 × 1024 × 1024`
   pixels; larger frames report an error instead of being scaled down.
 - During playback, Kitty scales these frames to the available terminal area
@@ -40,13 +42,16 @@ CLI without the audio dependency.
 - While a video frame is incomplete, the worker waits for pipe readiness with
   a 5 ms timeout so incoming bytes wake it immediately. Fixed sleeps between
   partial reads throttle large frames. Once a frame is complete, the worker
-  sleeps until its next clock check; a paused decoder cannot cause a busy loop.
+  sleeps until its next clock check. After the initial or seek frame, paused
+  playback parks until a setting changes or cancellation wakes it. The browser
+  redraws on playback notifications instead of a permanent refresh timer.
 - Local tmux uses private temporary files containing raw RGB data. Only one
   playback frame can await terminal consumption. SSH keeps inline transmission.
 - Seeking and resizing restart owned decoders at the requested position.
   Generation checks reject old frames and transfers. Pause and mute survive
   a resize. Escape, folder navigation and quit drop the worker, kill/reap its
-  processes, delete temporary files and restore the terminal.
+  processes, delete temporary files and restore the terminal. SIGTERM and
+  SIGHUP are forwarded to the event loop and use the same cleanup path.
 - At the end of playback the worker releases its decoders and audio device.
   The final frame remains available and the browser waits for input. Press
   Space to replay, including after seeking directly to the end.
@@ -75,8 +80,9 @@ cargo test --locked -p candy audio_device_ -- --ignored
 
 The automated terminal test drives a controlling PTY, emulates the Kitty file
 handoff, and checks original-resolution payloads, fitted placement, paused
-seeking, returning to the list and cleanup. Decoder tests compare playback
-pixels with an independent decode and check rotated dimensions. A timed
+seeking, idle pause redraws, returning to the list and signal cleanup. Decoder tests compare playback
+pixels with an independent decode and check integer and fractional rotated
+dimensions. A timed
 1600 × 1200 playback check catches stalls between partial pipe reads; run the
 external-tool tests with enough CPU capacity available for real-time playback.
 It does not establish visual correctness in a real Ghostty/kitty window. For a

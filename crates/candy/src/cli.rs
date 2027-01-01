@@ -194,6 +194,10 @@ pub fn run(cli: Cli) -> Result<()> {
             let regions = if text {
                 let regions = candy_macos::detect_text(image)?;
                 eprintln!("Detected {} text regions", regions.len());
+                ensure!(
+                    !regions.is_empty(),
+                    "No text regions detected; no file was written"
+                );
                 regions
             } else {
                 vec![rect.context("Specify --rect or --text")?]
@@ -248,19 +252,26 @@ fn view(path: Option<PathBuf>, display: Display) -> Result<()> {
             "Image display needs a terminal; use --display gui to open the editor"
         );
     }
-    let image = match &input {
-        Input::File(path) => candy_macos::load(path)?,
-        Input::Stdin => read_stdin(std::io::stdin().lock())?,
+    let kitty = matches!(display, Display::Kitty)
+        || (matches!(display, Display::Auto) && crate::terminal::supported());
+    match input {
+        Input::File(path) if kitty => crate::terminal::display_path(&path),
+        Input::File(path) => {
+            // Preserve synchronous decode errors without allocating a full
+            // image that the editor would immediately decode again.
+            candy_macos::load_preview(&path, 1, 1)?;
+            launch(Some(path))
+        }
+        Input::Stdin => {
+            // The GUI transfer must retain the full resolution of stdin.
+            let image = read_stdin(std::io::stdin().lock())?;
+            if kitty {
+                crate::terminal::display(&image)
+            } else {
+                crate::launcher::launch_image(&image)
+            }
+        }
         Input::Editor => unreachable!(),
-    };
-    if matches!(display, Display::Kitty)
-        || (matches!(display, Display::Auto) && crate::terminal::supported())
-    {
-        crate::terminal::display(&image)
-    } else if let Input::File(path) = input {
-        launch(Some(path))
-    } else {
-        crate::launcher::launch_image(&image)
     }
 }
 
@@ -275,9 +286,10 @@ fn edit(
     files: Files,
     operation: impl FnOnce(&image::RgbaImage) -> Result<Operation>,
 ) -> Result<()> {
+    let source = candy_core::OriginalFile::open(&files.path)?;
     let (output, overwrite) = match files.output.clone() {
         Some(output) => {
-            candy_core::protect_original(&files.path, &output)?;
+            source.protect(&output)?;
             ensure!(
                 files.force || !output.exists(),
                 "Output already exists; use --force to replace it"
@@ -286,20 +298,18 @@ fn edit(
         }
         // Resolve aliases so a symlink keeps pointing at the edited file
         // instead of being replaced by a regular file.
-        None => (
-            files
-                .path
-                .canonicalize()
-                .context("Cannot resolve the image to edit in place")?,
-            true,
-        ),
+        None => (source.path().to_path_buf(), true),
     };
     let options = files.save_options();
     let extension = candy_core::extension(&output);
     options.validate(&extension)?;
+    let bytes = source.read_bytes()?;
+    let hint =
+        candy_macos::type_hint(&files.path).or_else(|| candy_macos::type_hint(source.path()));
     let image = if files.in_place {
         // Check and edit the same bytes from the resolved symlink target.
-        let inspection = candy_macos::inspect_with_pixels(&output)?;
+        let inspection =
+            candy_macos::inspect_snapshot_with_hint(&bytes, source.path(), hint.as_deref())?;
         ensure!(
             inspection.metadata.images == 1,
             "This file contains {} images or frames. Use -o to edit the first one in a separate file",
@@ -315,10 +325,17 @@ fn edit(
         );
         inspection.pixels?
     } else {
-        candy_macos::load(&files.path)?
+        candy_macos::load_snapshot_with_hint(&bytes, source.path(), hint.as_deref())?
     };
+    drop(bytes);
     let result = candy_core::apply(&image, &operation(&image)?)?;
-    candy_macos::save_with_options(&result, &output, overwrite, options)?;
+    candy_macos::save_with_options_checked(&result, &output, overwrite, options, |path| {
+        if files.in_place {
+            source.version().verify()
+        } else {
+            source.protect(path)
+        }
+    })?;
     eprintln!(
         "Saved {} ({} × {})",
         crate::terminal::display_text(
@@ -337,6 +354,55 @@ fn edit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn in_place_rejects_a_source_replaced_during_an_operation() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("input.png");
+        let original = image::RgbaImage::from_pixel(8, 6, image::Rgba([90, 10, 20, 255]));
+        let external = image::RgbaImage::from_pixel(3, 2, image::Rgba([10, 90, 20, 255]));
+        candy_core::save_atomic(&original, &path, false).unwrap();
+        let files = Files {
+            path: path.clone(),
+            output: None,
+            in_place: true,
+            force: false,
+            quality: None,
+            webp_mode: None,
+        };
+        let result = edit(files, |_| {
+            candy_core::save_atomic(&external, &path, true)?;
+            Ok(Operation::Rotate(Rotation::Clockwise))
+        });
+        assert!(result.unwrap_err().to_string().contains("File changed"));
+        assert_eq!(candy_macos::load(&path).unwrap(), external);
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn force_rechecks_original_aliases_before_publication() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("input.png");
+        let output = directory.path().join("output.png");
+        let original = image::RgbaImage::from_pixel(8, 6, image::Rgba([90, 10, 20, 255]));
+        candy_core::save_atomic(&original, &path, false).unwrap();
+        let files = Files {
+            path: path.clone(),
+            output: Some(output.clone()),
+            in_place: false,
+            force: true,
+            quality: None,
+            webp_mode: None,
+        };
+        let result = edit(files, |_| {
+            std::fs::hard_link(&path, &output)?;
+            Ok(Operation::Rotate(Rotation::Clockwise))
+        });
+        assert!(result.unwrap_err().to_string().contains("original image"));
+        assert_eq!(candy_macos::load(&path).unwrap(), original);
+        assert_eq!(candy_macos::load(&output).unwrap(), original);
+    }
+
     #[test]
     fn display_arguments_cannot_be_ignored_by_an_edit() {
         for args in [

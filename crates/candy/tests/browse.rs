@@ -58,6 +58,163 @@ fn browser(display: &str) -> Command {
     command
 }
 
+#[cfg(feature = "media")]
+fn mock_movie(temp: &Path) -> Command {
+    use std::os::unix::fs::PermissionsExt;
+    let movie = temp.join("movie.mp4");
+    std::fs::write(&movie, []).unwrap();
+    for (name, script) in [
+        (
+            "ffprobe",
+            "#!/bin/sh\nprintf '%s' '{\"format\":{\"duration\":20},\"streams\":[{\"index\":0,\"codec_type\":\"video\",\"width\":1,\"height\":1}]}'\n",
+        ),
+        (
+            "ffmpeg",
+            "#!/bin/sh\necho $$ > \"$0.pid\"\nwhile :; do\n  printf 'P6\\n1 1\\n255\\nabc'\n  /bin/sleep 0.03\ndone\n",
+        ),
+    ] {
+        let path = temp.join(name);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let mut command = Command::new(env!("CARGO_BIN_EXE_candy"));
+    command
+        .args(["browse", "--display", "kitty"])
+        .arg(movie)
+        .env_remove("TMUX")
+        .env("PATH", temp);
+    command
+}
+
+#[cfg(feature = "media")]
+#[test]
+fn paused_playback_stops_output_and_wakes_for_resume_seek_and_resize() {
+    use std::{
+        os::fd::AsRawFd,
+        time::{Duration, Instant},
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let mut step = 0;
+    let mut at = Instant::now();
+    let mut baseline = 0;
+    let mut frames = 0;
+    let output =
+        common::run_with_process(mock_movie(temp.path()), None, None, |bytes, master, pid| {
+            let count = String::from_utf8_lossy(bytes)
+                .matches("f=24,s=1,v=1")
+                .count();
+            match step {
+                0 if count > 0 => {
+                    master.write_all(b" ").unwrap();
+                    at = Instant::now();
+                    step = 1;
+                }
+                1 if at.elapsed() > Duration::from_millis(200) => {
+                    baseline = bytes.len();
+                    frames = count;
+                    at = Instant::now();
+                    step = 2;
+                }
+                2 if at.elapsed() > Duration::from_millis(300) => {
+                    assert_eq!(bytes.len(), baseline, "paused browser kept redrawing");
+                    master.write_all(b" ").unwrap();
+                    step = 3;
+                }
+                3 if count > frames => {
+                    master.write_all(b" l").unwrap();
+                    frames = count;
+                    step = 4;
+                }
+                4 if count > frames => {
+                    let size = libc::winsize {
+                        ws_row: 32,
+                        ws_col: 90,
+                        ws_xpixel: 720,
+                        ws_ypixel: 512,
+                    };
+                    assert_eq!(
+                        unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &size) },
+                        0
+                    );
+                    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGWINCH) }, 0);
+                    frames = count;
+                    step = 5;
+                }
+                5 if count > frames => {
+                    master.write_all(b"q").unwrap();
+                    step = 6;
+                }
+                _ => {}
+            }
+        });
+    assert_eq!(step, 6, "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(output.status.success());
+}
+
+#[cfg(feature = "media")]
+#[test]
+fn termination_signals_restore_tty_and_remove_decoder_and_handoff_files() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use std::{
+        os::{fd::AsRawFd, unix::fs::PermissionsExt},
+        time::Instant,
+    };
+    for signal in [libc::SIGTERM, libc::SIGHUP] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut command = mock_movie(temp.path());
+        let tmux = temp.path().join("tmux");
+        std::fs::write(&tmux, "#!/bin/sh\necho on\n").unwrap();
+        std::fs::set_permissions(tmux, std::fs::Permissions::from_mode(0o700)).unwrap();
+        command.env("TMUX", "test").env("TMPDIR", temp.path());
+        for name in ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"] {
+            command.env_remove(name);
+        }
+        let mut sent = false;
+        let mut restored = false;
+        let mut file = None;
+        let mut signaled_at = Instant::now();
+        let output = common::run_with_process(command, None, None, |bytes, master, pid| {
+            let text = String::from_utf8_lossy(bytes);
+            if !sent
+                && let Some((_, rest)) = text.split_once(",t=t;")
+                && let Some((name, _)) = rest.split_once('\x1b')
+            {
+                let path =
+                    PathBuf::from(String::from_utf8(STANDARD.decode(name).unwrap()).unwrap());
+                assert!(path.exists());
+                file = Some(path);
+                assert_eq!(unsafe { libc::kill(pid as i32, signal) }, 0);
+                signaled_at = Instant::now();
+                sent = true;
+            }
+            if text.contains("\x1b[?1049l") {
+                let mut mode = unsafe { std::mem::zeroed::<libc::termios>() };
+                assert_eq!(unsafe { libc::tcgetattr(master.as_raw_fd(), &mut mode) }, 0);
+                restored = mode.c_lflag & (libc::ICANON | libc::ECHO) == libc::ICANON | libc::ECHO;
+            }
+        });
+        assert!(sent && restored && !output.status.success());
+        assert!(signaled_at.elapsed().as_secs() < 2);
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains("a=d,d=I") && text.contains("\x1b[?25h"));
+        assert!(!file.unwrap().exists());
+        let decoder: i32 = std::fs::read_to_string(temp.path().join("ffmpeg.pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert_eq!(
+            unsafe { libc::kill(decoder, 0) },
+            -1,
+            "decoder survived signal"
+        );
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ESRCH)
+        );
+    }
+}
+
 #[test]
 fn previews_replace_the_previous_id_and_quit_restores_the_screen() {
     let mut navigated = false;
@@ -313,7 +470,18 @@ fi
 printf '{"streams":[{"index":0,"codec_type":"video","width":%s,"height":1}]}' "$width"
 "#,
     );
-    tool("ffmpeg", "#!/bin/sh\nprintf abcdef\nexec /bin/sleep 30\n");
+    tool(
+        "ffmpeg",
+        r#"#!/bin/sh
+if [ ! -f "$0.started" ]; then
+    : > "$0.started"
+    printf 'P6\n1 1\n255\nabc'
+else
+    printf 'P6\n2 1\n255\nabcdef'
+fi
+exec /bin/sleep 30
+"#,
+    );
     let mut command = Command::new(env!("CARGO_BIN_EXE_candy"));
     command
         .args(["browse", "--display", "kitty"])

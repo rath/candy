@@ -11,10 +11,21 @@ use std::{
 };
 
 pub fn run(
-    mut command: Command,
+    command: Command,
     stdin: Option<Stdio>,
     input: Option<&[u8]>,
     mut interact: impl FnMut(&[u8], &mut File),
+) -> Output {
+    run_with_process(command, stdin, input, |bytes, master, _| {
+        interact(bytes, master)
+    })
+}
+
+pub fn run_with_process(
+    mut command: Command,
+    stdin: Option<Stdio>,
+    input: Option<&[u8]>,
+    mut interact: impl FnMut(&[u8], &mut File, u32),
 ) -> Output {
     let (mut master, mut slave) = (0, 0);
     let mut size = libc::winsize {
@@ -89,10 +100,10 @@ pub fn run(
                 Err(e) if e.raw_os_error() == Some(libc::EIO) => break,
                 Err(e) => panic!("PTY read: {e}"),
             }
-            interact(&bytes, &mut master);
         } else if child.try_wait().unwrap().is_some() {
             break;
         }
+        interact(&bytes, &mut master, child.id());
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();

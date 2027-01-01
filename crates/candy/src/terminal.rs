@@ -201,35 +201,70 @@ fn query_succeeded(bytes: &[u8]) -> bool {
     text.contains(&format!("\x1b_Gi={QUERY_ID};OK\x1b\\"))
 }
 
+/// Decode only enough pixels for the current terminal viewport.
+pub fn display_path(path: &Path) -> Result<()> {
+    let layout = DisplayLayout::current()?;
+    let preview = candy_macos::load_preview(path, layout.width, layout.height)?;
+    layout.write(preview.pixels)
+}
+
 pub fn display(image: &RgbaImage) -> Result<()> {
-    // tmux consumes bare graphics commands (as pane titles), so there the
-    // image travels through passthrough and is placed with Unicode placeholder
-    // cells, which tmux keeps, scrolls and redraws like ordinary text.
-    let tmux = std::env::var_os("TMUX").is_some();
-    if tmux {
-        ensure_passthrough()?;
+    let layout = DisplayLayout::current()?;
+    let preview = candy_core::preview(image, layout.width, layout.height)?;
+    layout.write(preview)
+}
+
+struct DisplayLayout {
+    tmux: bool,
+    width: u32,
+    height: u32,
+    cell_width: u32,
+    cell_height: u32,
+}
+
+impl DisplayLayout {
+    fn current() -> Result<Self> {
+        // tmux needs passthrough and Unicode placeholder cells.
+        let tmux = std::env::var_os("TMUX").is_some();
+        if tmux {
+            ensure_passthrough()?;
+        }
+        let size = window_size();
+        let (cols, rows) = preview_cells(&size, tmux);
+        let (cell_width, cell_height) = cell_size(&size);
+        Ok(Self {
+            tmux,
+            width: cols * cell_width,
+            height: rows * cell_height,
+            cell_width,
+            cell_height,
+        })
     }
-    let size = window_size();
-    let (cols, rows) = preview_cells(&size, tmux);
-    let (cell_width, cell_height) = cell_size(&size);
-    let (pixel_width, pixel_height) = (cols * cell_width, rows * cell_height);
-    let preview = candy_core::preview(image, pixel_width, pixel_height)?;
-    let span_cols = preview.width().div_ceil(cell_width);
-    let span_rows = preview.height().div_ceil(cell_height);
-    let png = encode_png(preview)?;
-    let mut stdout = std::io::stdout().lock();
-    if tmux {
-        let id = image_id();
-        let control = placement_control(id, span_cols, span_rows);
-        transmit(&mut stdout, &png, &control, true, Transfer::OneShot)?;
-        write_placeholders(&mut stdout, id, span_cols, span_rows)
-    } else {
-        write_graphics(&mut stdout, &png, "a=T,t=d,f=100,q=2", false)
-            .and_then(|()| writeln!(stdout))
+
+    fn write(self, preview: RgbaImage) -> Result<()> {
+        let Self {
+            tmux,
+            cell_width,
+            cell_height,
+            ..
+        } = self;
+        let span_cols = preview.width().div_ceil(cell_width);
+        let span_rows = preview.height().div_ceil(cell_height);
+        let png = encode_png(preview)?;
+        let mut stdout = std::io::stdout().lock();
+        if tmux {
+            let id = image_id();
+            let control = placement_control(id, span_cols, span_rows);
+            transmit(&mut stdout, &png, &control, true, Transfer::OneShot)?;
+            write_placeholders(&mut stdout, id, span_cols, span_rows)
+        } else {
+            write_graphics(&mut stdout, &png, "a=T,t=d,f=100,q=2", false)
+                .and_then(|()| writeln!(stdout))
+        }
+        .context("Cannot write image to terminal")?;
+        stdout.flush()?;
+        Ok(())
     }
-    .context("Cannot write image to terminal")?;
-    stdout.flush()?;
-    Ok(())
 }
 
 fn preview_cells(size: &libc::winsize, tmux: bool) -> (u32, u32) {

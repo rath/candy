@@ -40,7 +40,11 @@ pub(crate) struct Player {
 }
 
 impl Player {
-    pub fn start(path: PathBuf, settings: Settings) -> Result<Self> {
+    pub fn start(
+        path: PathBuf,
+        settings: Settings,
+        notify: impl Fn() + Send + 'static,
+    ) -> Result<Self> {
         let desired = Arc::new(Mutex::new(settings));
         let latest = Arc::new(Mutex::new(None));
         let cancel = Arc::new(AtomicBool::new(false));
@@ -52,7 +56,7 @@ impl Player {
         );
         let worker = thread::Builder::new()
             .name("candy-media".into())
-            .spawn(move || work(&source, &want, &updates, &stopping))
+            .spawn(move || work(&source, &want, &updates, &stopping, &notify))
             .context("Cannot start media worker")?;
         Ok(Self {
             path,
@@ -65,9 +69,9 @@ impl Player {
 
     pub fn configure(&self, settings: Settings) {
         let mut desired = self.desired.lock().unwrap();
-        let restart = desired.generation != settings.generation;
+        let changed = *desired != settings;
         *desired = settings;
-        if restart && let Some(worker) = &self.worker {
+        if changed && let Some(worker) = &self.worker {
             worker.thread().unpark();
         }
     }
@@ -99,6 +103,7 @@ struct Video {
     width: u32,
     height: u32,
     bytes: Vec<u8>,
+    header: Vec<u8>,
     filled: usize,
     index: u64,
     ended: bool,
@@ -106,21 +111,15 @@ struct Video {
 
 impl Video {
     fn start(path: &Path, video: &super::Video, settings: Settings) -> Result<Self> {
-        let (width, height) = (video.width, video.height);
-        let length = super::process::checked_frame_size(width, height)?;
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(length)
-            .context("Cannot allocate video frame buffer")?;
-        bytes.resize(length, 0);
         let process = Process::spawn(
             super::video_decoder(path, video, settings.position, None).arg("pipe:1"),
         )?;
         Ok(Self {
             process,
-            width,
-            height,
-            bytes,
+            width: 0,
+            height: 0,
+            bytes: Vec::new(),
+            header: Vec::new(),
             filled: 0,
             index: 0,
             ended: false,
@@ -133,6 +132,33 @@ impl Video {
         for _ in 0..64 {
             if self.ended {
                 break;
+            }
+            if self.width == 0 {
+                let mut byte = [0];
+                match self.process.read(&mut byte)? {
+                    ReadResult::Data(_) => {
+                        self.header.push(byte[0]);
+                        if let Some((width, height)) = super::ppm::dimensions(&self.header)? {
+                            let length = super::process::checked_frame_size(width, height)?;
+                            if length > self.bytes.len() {
+                                self.bytes
+                                    .try_reserve_exact(length - self.bytes.len())
+                                    .context("Cannot allocate video frame buffer")?;
+                            }
+                            self.bytes.resize(length, 0);
+                            self.width = width;
+                            self.height = height;
+                            self.header.clear();
+                        }
+                        continue;
+                    }
+                    ReadResult::Pending => break,
+                    ReadResult::End => {
+                        ensure!(self.header.is_empty(), "Incomplete decoded video header");
+                        self.ended = true;
+                        break;
+                    }
+                }
             }
             if self.filled == self.bytes.len() {
                 let due = self.index as f64 / f64::from(super::FPS);
@@ -148,13 +174,14 @@ impl Video {
                 });
                 self.index += 1;
                 self.filled = 0;
+                self.width = 0;
+                continue;
             }
             match self.process.read(&mut self.bytes[self.filled..])? {
                 ReadResult::Data(n) => self.filled += n,
                 ReadResult::Pending => break,
                 ReadResult::End => {
-                    ensure!(self.filled == 0, "Incomplete decoded video frame");
-                    self.ended = true;
+                    anyhow::bail!("Incomplete decoded video frame");
                 }
             }
         }
@@ -167,15 +194,17 @@ fn work(
     desired: &Mutex<Settings>,
     updates: &Mutex<Option<Update>>,
     cancel: &AtomicBool,
+    notify: &impl Fn(),
 ) {
     let mut metadata = None;
     while !cancel.load(Ordering::Acquire) {
         // Attribute failures to the generation that actually ran. A seek or
         // retry may already be waiting by the time a decoder exits.
         let settings = *desired.lock().unwrap();
-        let run =
-            std::panic::catch_unwind(|| play(path, settings, metadata, desired, updates, cancel))
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("Media decoder panicked")));
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            play(path, settings, metadata, desired, updates, cancel, notify)
+        }))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("Media decoder panicked")));
         metadata = match run {
             Ok(info) => Some(info),
             Err(error) => {
@@ -187,6 +216,7 @@ fn work(
                     ended: false,
                     error: Some(format!("{error:#}")),
                 });
+                notify();
                 None
             }
         };
@@ -207,8 +237,9 @@ fn play(
     desired: &Mutex<Settings>,
     updates: &Mutex<Option<Update>>,
     cancel: &AtomicBool,
+    notify: &impl Fn(),
 ) -> Result<Metadata> {
-    let metadata = match metadata {
+    let mut metadata = match metadata {
         Some(info) => info,
         None => super::probe(path, cancel)?,
     };
@@ -234,6 +265,7 @@ fn play(
         .transpose()?;
     let mut elapsed = 0.0;
     let mut last = Instant::now();
+    let mut published = None;
     loop {
         if cancel.load(Ordering::Acquire) {
             break;
@@ -248,6 +280,7 @@ fn play(
             elapsed += now.duration_since(last).as_secs_f64();
         }
         last = now;
+        let changed = settings.paused != next.paused || settings.muted != next.muted;
         settings.paused = next.paused;
         settings.muted = next.muted;
         if let Some(audio) = &mut audio {
@@ -260,33 +293,59 @@ fn play(
             .map(|v| v.pump(elapsed))
             .transpose()?
             .flatten();
+        if let Some(frame) = &frame
+            && let Some(video) = &mut metadata.video
+        {
+            video.decoded_size(frame.width, frame.height);
+        }
         let ended = audio.as_ref().is_none_or(Audio::finished)
             && video
                 .as_ref()
                 .is_none_or(|v| v.ended && elapsed >= v.index as f64 / f64::from(super::FPS));
         let position = settings.position + elapsed;
         let position = metadata.duration.map_or(position, |d| position.min(d));
-        let mut latest = updates.lock().unwrap();
-        let pending = latest
-            .take()
-            .filter(|u| u.generation == settings.generation)
-            .and_then(|u| u.frame);
-        *latest = Some(Update {
-            generation: settings.generation,
-            metadata: Some(metadata.clone()),
-            position,
-            frame: frame.or(pending),
-            ended,
-            error: None,
-        });
-        drop(latest);
+        // Publish frames immediately and clock changes at most 25 times per
+        // second. A paused player wakes the UI only while its first frame loads.
+        if changed
+            || frame.is_some()
+            || ended
+            || published.is_none_or(|at: Instant| {
+                !settings.paused && at.elapsed() >= Duration::from_millis(40)
+            })
+        {
+            let mut latest = updates.lock().unwrap();
+            let pending = latest
+                .take()
+                .filter(|u| u.generation == settings.generation)
+                .and_then(|u| u.frame);
+            *latest = Some(Update {
+                generation: settings.generation,
+                metadata: Some(metadata.clone()),
+                position,
+                frame: frame.or(pending),
+                ended,
+                error: None,
+            });
+            drop(latest);
+            published = Some(Instant::now());
+            notify();
+        }
         if ended {
             break;
+        }
+        if settings.paused && video.as_ref().is_none_or(|v| v.index > 0 || v.ended) {
+            // A settings change or cancellation leaves a park token even if
+            // it races this check. Keep the initial/seek frame loading first.
+            if *desired.lock().unwrap() == settings && !cancel.load(Ordering::Acquire) {
+                thread::park();
+            }
+            last = Instant::now();
+            continue;
         }
         let interval = Duration::from_millis(5);
         if let Some(video) = video
             .as_ref()
-            .filter(|v| !v.ended && v.filled < v.bytes.len())
+            .filter(|v| !v.ended && (v.width == 0 || v.filled < v.bytes.len()))
         {
             // A frame spans many pipe writes. Wake on data instead of
             // adding a full sleep to every partially received frame.

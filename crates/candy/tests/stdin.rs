@@ -92,22 +92,41 @@ fn piped_and_redirected_images_display_with_auto_and_explicit_kitty() {
     let expected = image::DynamicImage::ImageRgba8(candy_macos::load(&fixture()).unwrap())
         .resize(640, 432, image::imageops::FilterType::Triangle)
         .into_rgba8();
+    let same_pixels = |actual: image::RgbaImage| {
+        assert_eq!(actual.dimensions(), expected.dimensions());
+        assert!(
+            actual.as_raw() == expected.as_raw(),
+            "stdin preview pixels differ"
+        );
+    };
     let auto = terminal(&[], Some(&input), Some(b"\x1b_Gi=73921;OK\x1b\\"));
-    assert_eq!(preview(&auto), expected);
+    same_pixels(preview(&auto));
     let forced = terminal(&["-", "--display", "kitty"], Some(&input), None);
-    assert_eq!(preview(&forced), expected);
+    same_pixels(preview(&forced));
     assert!(!String::from_utf8_lossy(&forced.stdout).contains("a=q"));
-    assert_eq!(
-        preview(&terminal(&["--display", "kitty"], None, None)),
-        expected
-    );
-    assert_eq!(
-        preview(&terminal(
-            &[fixture().to_str().unwrap(), "--display", "kitty"],
-            Some(b"ignored"),
-            None
-        )),
-        expected
+    same_pixels(preview(&terminal(&["--display", "kitty"], None, None)));
+
+    // File paths use Image I/O's reduced decode; stdin retains the original
+    // pixels for a possible GUI handoff. Their resampling kernels differ, but
+    // both must show the same fitted image without changing its colors/alpha.
+    let from_path = preview(&terminal(
+        &[fixture().to_str().unwrap(), "--display", "kitty"],
+        Some(b"ignored"),
+        None,
+    ));
+    assert_eq!(from_path.dimensions(), expected.dimensions());
+    let mut color_error = 0u64;
+    for (actual, reference) in from_path.pixels().zip(expected.pixels()) {
+        assert_eq!(actual[3], reference[3], "filename preview changed alpha");
+        for channel in 0..3 {
+            color_error += u64::from(actual[channel].abs_diff(reference[channel]));
+        }
+    }
+    let mean_error =
+        color_error as f64 / (f64::from(expected.width()) * f64::from(expected.height()) * 3.0);
+    assert!(
+        mean_error <= 5.0,
+        "filename preview mean RGB error is {mean_error:.3}/255"
     );
 }
 

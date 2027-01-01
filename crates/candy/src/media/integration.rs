@@ -45,6 +45,10 @@ fn settings() -> Settings {
     }
 }
 
+fn start(path: std::path::PathBuf, settings: Settings) -> Result<Player> {
+    Player::start(path, settings, || {})
+}
+
 fn next(player: &Player, predicate: impl Fn(&player::Update) -> bool) -> player::Update {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -85,7 +89,7 @@ fn ffmpeg_reads_rotated_video_and_audio_without_cover_art() {
     let frame = frame.unwrap();
     assert_eq!((frame.width, frame.height), (32, 48));
     assert_eq!(frame.rgb.len(), 32 * 48 * 3);
-    let player = Player::start(rotated, settings()).unwrap();
+    let player = start(rotated, settings()).unwrap();
     let frame = next(&player, |u| u.frame.is_some()).frame.unwrap();
     assert_eq!((frame.width, frame.height), (64, 96));
     assert_eq!(frame.rgb.len(), 64 * 96 * 3);
@@ -98,6 +102,63 @@ fn ffmpeg_reads_rotated_video_and_audio_without_cover_art() {
     let (metadata, frame) = preview(&audio, (48, 48), &AtomicBool::new(false)).unwrap();
     assert!(metadata.audio.is_some() && metadata.video.is_none() && frame.is_none());
     assert!((metadata.duration.unwrap() - 0.25).abs() < 0.001);
+}
+
+#[test]
+#[ignore = "requires ffmpeg and ffprobe on PATH"]
+fn ffmpeg_fractional_rotation_uses_decoded_dimensions_and_pixels() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source.mp4");
+    movie(&source);
+    for angle in ["89.9", "90.9", "-89.9", "-90.9"] {
+        let rotated = temp.path().join(format!("rotated-{angle}.mp4"));
+        ffmpeg(
+            &[
+                "-display_rotation",
+                angle,
+                "-i",
+                source.to_str().unwrap(),
+                "-c",
+                "copy",
+            ],
+            &rotated,
+        );
+        let expected = temp.path().join(format!("frame-{angle}.png"));
+        ffmpeg(
+            &[
+                "-i",
+                rotated.to_str().unwrap(),
+                "-vf",
+                "fps=12:start_time=0",
+                "-frames:v",
+                "1",
+                "-c:v",
+                "png",
+            ],
+            &expected,
+        );
+        let expected = image::open(expected).unwrap().to_rgb8();
+        let player = start(rotated.clone(), settings()).unwrap();
+        let update = next(&player, |u| u.frame.is_some());
+        let frame = update.frame.unwrap();
+        assert_eq!(
+            (frame.width, frame.height),
+            expected.dimensions(),
+            "rotation {angle}"
+        );
+        assert_eq!(frame.rgb, expected.into_raw(), "rotation {angle}");
+        let video = update.metadata.unwrap().video.unwrap();
+        assert_eq!((video.width, video.height), (frame.width, frame.height));
+        assert!((video.aspect - f64::from(frame.width) / f64::from(frame.height)).abs() < 1e-9);
+        let (_, frame) = preview(&rotated, (48, 48), &AtomicBool::new(false)).unwrap();
+        let frame = frame.unwrap();
+        let expected = if video.width > video.height {
+            (48, 32)
+        } else {
+            (32, 48)
+        };
+        assert_eq!((frame.width, frame.height), expected);
+    }
 }
 
 #[test]
@@ -134,7 +195,10 @@ fn ffmpeg_playback_keeps_original_resolution_and_pixels() {
         ],
         &expected,
     );
-    let player = Player::start(source, settings()).unwrap();
+    let (_, thumbnail) = preview(&source, (3200, 2400), &AtomicBool::new(false)).unwrap();
+    let thumbnail = thumbnail.unwrap();
+    assert_eq!((thumbnail.width, thumbnail.height), (640, 480));
+    let player = start(source, settings()).unwrap();
     let frame = next(&player, |u| u.frame.is_some()).frame.unwrap();
     assert_eq!((frame.width, frame.height), (1600, 1200));
     assert_eq!(frame.rgb.len(), 1600 * 1200 * 3);
@@ -160,7 +224,7 @@ fn ffmpeg_full_resolution_playback_keeps_up_with_the_clock() {
         ],
         &source,
     );
-    let player = Player::start(
+    let player = start(
         source,
         Settings {
             paused: false,
@@ -194,7 +258,7 @@ fn ffmpeg_retry_after_failure_and_replay_after_eof() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("source.mp4");
     let mut want = settings();
-    let player = Player::start(source.clone(), want).unwrap();
+    let player = start(source.clone(), want).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while player.take(false).is_none_or(|u| u.error.is_none()) {
         assert!(Instant::now() < deadline, "missing file did not fail");
@@ -237,7 +301,7 @@ fn ffmpeg_player_seeks_pauses_and_exits_without_waiting_for_eof() {
     let source = temp.path().join("source.mp4");
     movie(&source);
     let mut want = settings();
-    let player = Player::start(source, want).unwrap();
+    let player = start(source, want).unwrap();
     next(&player, |u| u.frame.is_some());
     want.generation += 1;
     want.position = 1.0;
@@ -274,7 +338,7 @@ fn audio_device_plays_pcm_and_uses_the_sample_clock() {
     );
     let mut want = settings();
     want.paused = false;
-    let player = Player::start(source, want).unwrap();
+    let player = start(source, want).unwrap();
     next(&player, |u| u.position > 0.2);
     want.paused = true;
     player.configure(want);
@@ -311,7 +375,7 @@ fn audio_device_keeps_video_running_after_the_audio_stream_ends() {
         ],
         &source,
     );
-    let player = Player::start(
+    let player = start(
         source,
         Settings {
             paused: false,

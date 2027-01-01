@@ -37,6 +37,9 @@ use std::{
 
 enum Message {
     Input(io::Result<Event>),
+    Signal(i32),
+    #[cfg(feature = "media")]
+    Playback,
     Preview {
         generation: u64,
         result: Result<Loaded, String>,
@@ -369,28 +372,12 @@ impl Session {
                 .into_iter()
                 .chain((!self.pending.is_empty()).then_some(Duration::from_millis(10)))
                 .min();
-            #[cfg(feature = "media")]
-            let playing = self.player.is_some() && app.playback.as_ref().is_some_and(|s| !s.ended);
-            #[cfg(feature = "media")]
-            let timeout = if playing {
-                Some(
-                    timeout
-                        .unwrap_or(Duration::MAX)
-                        .min(Duration::from_millis(40)),
-                )
-            } else {
-                timeout
-            };
             let Some(timeout) = timeout else {
                 return rx.recv().map(Some).context("Browser workers stopped");
             };
             match rx.recv_timeout(timeout) {
                 Ok(message) => return Ok(Some(message)),
                 Err(RecvTimeoutError::Timeout) => {
-                    #[cfg(feature = "media")]
-                    if playing {
-                        return Ok(None);
-                    }
                     if redraw.is_some_and(|deadline| Instant::now() >= deadline) {
                         return Ok(None);
                     }
@@ -435,6 +422,47 @@ impl Drop for Session {
         drop(out);
         let _ = self.terminal.show_cursor();
         ratatui::restore();
+    }
+}
+
+/// The handler only writes to signal-hook's self-pipe. Normal thread code
+/// wakes the event loop, which unwinds every terminal and decoder owner.
+struct SignalThread {
+    handle: signal_hook::iterator::Handle,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl SignalThread {
+    fn start(tx: Sender<Message>) -> Result<Self> {
+        let mut signals = signal_hook::iterator::Signals::new([
+            libc::SIGTERM,
+            libc::SIGHUP,
+            libc::SIGINT,
+            libc::SIGQUIT,
+        ])?;
+        let handle = signals.handle();
+        let worker = thread::Builder::new()
+            .name("candy-signals".into())
+            .spawn(move || {
+                for signal in signals.forever() {
+                    if tx.send(Message::Signal(signal)).is_err() {
+                        break;
+                    }
+                }
+            })?;
+        Ok(Self {
+            handle,
+            thread: Some(worker),
+        })
+    }
+}
+
+impl Drop for SignalThread {
+    fn drop(&mut self) {
+        self.handle.close();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 
@@ -538,10 +566,11 @@ pub(crate) fn run(path: &Path, display: Display) -> Result<()> {
         "This terminal cannot show images in the browser (it needs Kitty graphics with Unicode placeholders, as in Ghostty or kitty); use --display kitty to try anyway"
     );
 
-    let mut session = Session::start(tmux)?;
     let (tx, rx) = mpsc::channel();
+    let _signals = SignalThread::start(tx.clone())?;
+    let mut session = Session::start(tmux)?;
     let _input = InputThread::start(tx.clone())?;
-    let loader = Loader::start(tx)?;
+    let loader = Loader::start(tx.clone())?;
     let mut app = App::new(listing, selected);
     let mut request = None;
     update(&mut app, Action::Resize(session.screen()?), &mut request);
@@ -550,7 +579,7 @@ pub(crate) fn run(path: &Path, display: Display) -> Result<()> {
     }
     loop {
         #[cfg(feature = "media")]
-        session.playback(&mut app);
+        session.playback(&mut app, &tx);
         session.sync(&app, &loader, request.take());
         session.draw(&app)?;
         let Some(message) = session.receive(&rx, &mut app)? else {
@@ -563,6 +592,9 @@ pub(crate) fn run(path: &Path, display: Display) -> Result<()> {
         let mut thumbnails = Vec::new();
         for message in std::iter::once(message).chain(rx.try_iter().take(255)) {
             match message {
+                Message::Signal(signal) => anyhow::bail!("Browser interrupted by signal {signal}"),
+                #[cfg(feature = "media")]
+                Message::Playback => {}
                 Message::Input(input) => {
                     let action = match input.context("Cannot read terminal input")? {
                         Event::Key(key) => key_action(key),

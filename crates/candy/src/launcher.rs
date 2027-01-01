@@ -112,8 +112,9 @@ fn captured_output(command: &mut Command) -> Result<()> {
 fn document_command(path: Option<PathBuf>) -> Result<Command> {
     let path = path
         .map(|p| {
-            p.canonicalize()
-                .with_context(|| format!("Cannot open {}", p.display()))
+            // Keep the chosen extension for camera RAW type hints. The
+            // document engine resolves identity and SVG resources separately.
+            std::path::absolute(&p).with_context(|| format!("Cannot open {}", p.display()))
         })
         .transpose()?;
     if let Some(path) = &path {

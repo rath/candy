@@ -36,7 +36,7 @@ pub(super) fn pixel_box(screen: Screen) -> (u32, u32) {
 }
 
 impl Session {
-    pub(super) fn playback(&mut self, app: &mut App) {
+    pub(super) fn playback(&mut self, app: &mut App, tx: &std::sync::mpsc::Sender<super::Message>) {
         let Some(state) = &mut app.playback else {
             self.player = None;
             return;
@@ -60,7 +60,10 @@ impl Session {
             self.player = None;
         }
         if self.player.is_none() && state.error.is_none() {
-            match media::Player::start(path, settings) {
+            let tx = tx.clone();
+            match media::Player::start(path, settings, move || {
+                let _ = tx.send(super::Message::Playback);
+            }) {
                 Ok(player) => {
                     self.player = Some(player);
                     state.started = true;
