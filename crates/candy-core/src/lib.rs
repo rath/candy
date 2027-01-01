@@ -4,14 +4,17 @@ use image::{ImageFormat, Rgb, Rgba, RgbaImage, imageops};
 use std::{
     fs,
     io::{BufWriter, Write},
-    path::{Path, PathBuf},
-    sync::Arc,
+    path::Path,
 };
 
+mod files;
 mod history;
 pub mod input;
 mod lanczos;
 pub mod svg;
+pub use files::{
+    FileVersion, OriginalFile, OutputState, protect_original, write_atomic, write_atomic_checked,
+};
 pub use history::History;
 
 pub const MAX_PIXELS: u64 = 64 * 1024 * 1024;
@@ -261,7 +264,10 @@ pub fn apply(input: &RgbaImage, op: &Operation) -> Result<RgbaImage> {
                         let mut sum = [0_u64; 4];
                         for py in y..bottom {
                             for px in x..right {
-                                let p = input.get_pixel(px, py);
+                                // Continue from prior regions, just as separate
+                                // mosaic edits do. Never restore source detail
+                                // in an overlap after it has been pixelated.
+                                let p = out.get_pixel(px, py);
                                 for c in 0..3 {
                                     sum[c] += u64::from(p[c]) * u64::from(p[3]);
                                 }
@@ -484,65 +490,6 @@ pub fn parse_background(s: &str) -> Result<[u8; 3]> {
     ])
 }
 
-/// Protect the original path and file identity for the lifetime of a document.
-/// Keeping the file open prevents inode reuse after it is moved or unlinked.
-#[derive(Clone)]
-pub struct OriginalFile {
-    path: PathBuf,
-    file: Arc<fs::File>,
-}
-
-impl OriginalFile {
-    pub fn open(source: &Path) -> Result<Self> {
-        let path = source
-            .canonicalize()
-            .context("Cannot resolve original image")?;
-        let file = Arc::new(fs::File::open(&path).context("Cannot open original image")?);
-        Ok(Self { path, file })
-    }
-
-    pub fn protect(&self, destination: &Path) -> Result<()> {
-        let resolved = match destination.canonicalize() {
-            Ok(path) => path,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let parent = destination
-                    .parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .unwrap_or(Path::new("."));
-                parent
-                    .canonicalize()?
-                    .join(destination.file_name().context("Missing output filename")?)
-            }
-            Err(error) => return Err(error).context("Cannot resolve output image"),
-        };
-        ensure!(
-            self.path != resolved,
-            "Choose a different output file to preserve the original"
-        );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            match fs::metadata(&resolved) {
-                Ok(b) => {
-                    let a = self.file.metadata()?;
-                    ensure!(
-                        a.dev() != b.dev() || a.ino() != b.ino(),
-                        "Output refers to the original image"
-                    );
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error).context("Cannot inspect output image"),
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Reject aliases too: a symlink or hard link must not bypass original protection.
-pub fn protect_original(source: &Path, destination: &Path) -> Result<()> {
-    OriginalFile::open(source)?.protect(destination)
-}
-
 /// File extension of `path`, lowercased and without the dot.
 pub fn extension(path: &Path) -> String {
     path.extension()
@@ -552,7 +499,7 @@ pub fn extension(path: &Path) -> String {
 }
 
 /// Output formats this crate encodes itself, keyed by lowercase extension.
-/// HEIC, AVIF, TIFF, BMP and JPEG 2000 are encoded by Image I/O in `candy-macos`.
+/// HEIC, AVIF, TIFF, BMP and JPEG 2000 are encoded in `candy-macos`.
 pub fn export_format(extension: &str) -> Option<ImageFormat> {
     Some(match extension {
         "png" => ImageFormat::Png,
@@ -633,6 +580,16 @@ pub fn save_atomic_with_options(
     overwrite: bool,
     options: SaveOptions,
 ) -> Result<()> {
+    save_atomic_with_options_checked(image, path, overwrite, options, |_| Ok(())).map(|_| ())
+}
+
+pub fn save_atomic_with_options_checked(
+    image: &RgbaImage,
+    path: &Path,
+    overwrite: bool,
+    options: SaveOptions,
+    check: impl FnOnce(&Path) -> Result<()>,
+) -> Result<FileVersion> {
     let extension = extension(path);
     let format = export_format(&extension).context("Save as PNG, JPEG, WebP, GIF or TGA")?;
     options.validate(&extension)?;
@@ -653,39 +610,9 @@ pub fn save_atomic_with_options(
             "{name} dimensions must not exceed {limit} pixels per side"
         );
     }
-    write_atomic(path, overwrite, |file| encode(image, format, file, options))
-}
-
-/// Writes `path` through a temporary file in the same directory, so a failed
-/// or interrupted encode never leaves a partial image behind. Replacing an
-/// existing file keeps its permissions.
-pub fn write_atomic(
-    path: &Path,
-    overwrite: bool,
-    write: impl FnOnce(&mut fs::File) -> Result<()>,
-) -> Result<()> {
-    ensure!(
-        overwrite || !path.exists(),
-        "Output already exists; choose another path or use --force"
-    );
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let mut temp =
-        tempfile::NamedTempFile::new_in(parent).context("Cannot create a temporary output file")?;
-    write(temp.as_file_mut())?;
-    temp.as_file().sync_all()?;
-    if overwrite {
-        if let Ok(existing) = fs::metadata(path) {
-            fs::set_permissions(temp.path(), existing.permissions())
-                .context("Cannot keep the file's permissions")?;
-        }
-        temp.persist(path).map_err(|e| e.error)?;
-    } else {
-        temp.persist_noclobber(path).map_err(|e| e.error)?;
-    }
-    Ok(())
+    write_atomic_checked(path, overwrite, check, |file| {
+        encode(image, format, file, options)
+    })
 }
 
 /// JPEG reads one block at a time. Composite those pixels on demand instead
@@ -992,7 +919,10 @@ mod tests {
             assert_eq!(fs::read(&path).unwrap(), bytes);
             assert!(protect_original(&path, &path).is_err());
         }
-        assert!(export_format("tif").is_none(), "TIFF belongs to Image I/O");
+        assert!(
+            export_format("tif").is_none(),
+            "TIFF belongs to candy-macos"
+        );
         assert!(export_format("bmp").is_none(), "BMP belongs to Image I/O");
         let error = save_atomic(&grid(), &dir.path().join("image.xyz"), false).unwrap_err();
         assert!(error.to_string().starts_with("Save as PNG"), "{error}");

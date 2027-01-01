@@ -121,6 +121,9 @@ impl History {
         for (_, op) in &self.entries[start..cursor] {
             image = Arc::new(apply(&image, op)?);
         }
+        // The destination becomes the current image, which is outside the
+        // cache budget. Only remove it after reconstruction has succeeded.
+        self.cache.retain(|index| index != cursor);
         self.cache.remember(self.cursor, &self.image);
         self.cursor = cursor;
         self.image = image;
@@ -133,6 +136,30 @@ mod tests {
     use super::*;
     use crate::{PixelRect, Rotation};
     use image::Rgba;
+
+    #[test]
+    fn consecutive_undos_reuse_both_cached_images() {
+        let mut history = History::new(RgbaImage::new(4, 4));
+        history.cache = RenderCache::new(2 * 4 * 4 * 4);
+        let rotate = Operation::Rotate(Rotation::Clockwise);
+        history.apply(rotate.clone()).unwrap();
+        let first = history.image().clone();
+        history.apply(rotate.clone()).unwrap();
+        let second = history.image().clone();
+        history.apply(rotate).unwrap();
+        history.undo().unwrap();
+        assert!(Arc::ptr_eq(history.image(), &second));
+        history.undo().unwrap();
+        assert!(Arc::ptr_eq(history.image(), &first));
+        assert!(history.cache.bytes <= history.cache.limit);
+        assert!(
+            history
+                .cache
+                .entries
+                .iter()
+                .all(|(cursor, _)| *cursor != history.cursor)
+        );
+    }
 
     #[test]
     fn cached_and_evicted_history_matches_sequential_pixels() {

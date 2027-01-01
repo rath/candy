@@ -1,6 +1,12 @@
 //! Byte limits before image decoding or SVG parsing allocates native buffers.
-use anyhow::{Context, Result};
-use std::{fmt, fs::File, io::Read, path::Path};
+use anyhow::{Context, Result, ensure};
+use std::{
+    fmt,
+    fs::{File, OpenOptions},
+    io::Read,
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
+};
 
 /// Encoded input limit, independent of the decoded pixel limit.
 pub const MAX_INPUT_BYTES: usize = 512 * 1024 * 1024;
@@ -45,8 +51,25 @@ pub fn read_limited(mut reader: impl Read, limit: usize) -> Result<Vec<u8>> {
     }
 }
 
+/// Open a regular file, rejecting directories, devices and named pipes without
+/// waiting for a writer. Check the opened descriptor so a path replacement
+/// cannot turn the metadata check into a blocking FIFO open.
+pub fn open_regular_file(path: &Path) -> Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .with_context(|| format!("Cannot read {}", path.display()))?;
+    ensure!(
+        file.metadata()?.is_file(),
+        "Not a regular file: {}",
+        path.display()
+    );
+    Ok(file)
+}
+
 pub fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
-    let file = File::open(path).with_context(|| format!("Cannot read {}", path.display()))?;
+    let file = open_regular_file(path)?;
     check_size(file.metadata()?.len(), limit)?;
     read_limited(file, limit).with_context(|| format!("Cannot read {}", path.display()))
 }
@@ -55,6 +78,30 @@ pub fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
     use std::io::{self, Cursor};
+
+    #[test]
+    fn rejects_nonregular_inputs_including_symlinked_fifos() {
+        let dir = tempfile::tempdir().unwrap();
+        let pipe = dir.path().join("pipe.svg");
+        let name = std::ffi::CString::new(pipe.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: The pathname is NUL terminated and points inside our test directory.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let alias = dir.path().join("alias.svg");
+        std::os::unix::fs::symlink(&pipe, &alias).unwrap();
+        for path in [&pipe, &alias, dir.path(), Path::new("/dev/null")] {
+            assert!(
+                open_regular_file(path)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("regular file")
+            );
+        }
+        let regular = dir.path().join("image.svg");
+        std::fs::write(&regular, b"svg").unwrap();
+        let alias = dir.path().join("image-link.svg");
+        std::os::unix::fs::symlink(&regular, &alias).unwrap();
+        assert_eq!(read_file(&alias, 3).unwrap(), b"svg");
+    }
 
     #[test]
     fn reads_boundaries_and_stops_infinite_input_after_the_extra_byte() {

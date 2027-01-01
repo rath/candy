@@ -15,18 +15,18 @@ use objc2_core_graphics::{
 };
 use objc2_foundation::{NSArray, NSDictionary, NSString};
 use objc2_image_io::{
-    CGImageDestination, CGImageSource, kCGImageDestinationLossyCompressionQuality,
-    kCGImagePropertyColorModel, kCGImagePropertyDPIHeight, kCGImagePropertyDPIWidth,
-    kCGImagePropertyDepth, kCGImagePropertyHasAlpha, kCGImagePropertyIsFloat,
-    kCGImagePropertyIsIndexed, kCGImagePropertyOrientation, kCGImagePropertyPixelHeight,
-    kCGImagePropertyPixelWidth, kCGImagePropertyProfileName, kCGImagePropertyTIFFCompression,
-    kCGImagePropertyTIFFDictionary, kCGImageSourceCreateThumbnailFromImageAlways,
+    CGImageDestination, CGImageSource, CGImageSourceStatus,
+    kCGImageDestinationLossyCompressionQuality, kCGImagePropertyColorModel,
+    kCGImagePropertyDPIHeight, kCGImagePropertyDPIWidth, kCGImagePropertyDepth,
+    kCGImagePropertyHasAlpha, kCGImagePropertyIsFloat, kCGImagePropertyIsIndexed,
+    kCGImagePropertyOrientation, kCGImagePropertyPixelHeight, kCGImagePropertyPixelWidth,
+    kCGImagePropertyProfileName, kCGImageSourceCreateThumbnailFromImageAlways,
     kCGImageSourceCreateThumbnailWithTransform, kCGImageSourceThumbnailMaxPixelSize,
     kCGImageSourceTypeIdentifierHint,
 };
 use objc2_uniform_type_identifiers::UTType;
 use objc2_vision::{VNDetectTextRectanglesRequest, VNImageRequestHandler, VNRequest};
-use std::path::Path;
+use std::{io::Cursor, path::Path};
 
 /// Display names for common type identifiers. Candy opens anything Image I/O
 /// decodes plus SVG; this list only names the formats people meet most.
@@ -129,9 +129,9 @@ fn format_name(uti: &str) -> Option<&'static str> {
         .or_else(|| uti.ends_with("raw-image").then_some("RAW"))
 }
 
-/// Output formats encoded by Image I/O, keyed by lowercase extension, with the
-/// destination type identifier and display name. Everything else goes through
-/// `candy_core::export_format`.
+/// Native output type identifiers and display names, keyed by lowercase
+/// extension. TIFF uses a straight-alpha encoder; other types use Image I/O.
+/// Remaining formats go through `candy_core::export_format`.
 fn image_io_format(extension: &str) -> Option<(&'static str, &'static str)> {
     Some(match extension {
         "heic" | "heif" => ("public.heic", "HEIC"),
@@ -148,8 +148,11 @@ fn image_io_format(extension: &str) -> Option<(&'static str, &'static str)> {
 /// Image I/O quality for HEIC, AVIF and JPEG 2000 exports, on its 0–1 scale.
 pub const LOSSY_QUALITY: f64 = 0.85;
 
-fn read(path: &Path) -> Result<Vec<u8>> {
-    let limit = if matches!(candy_core::extension(path).as_str(), "svg" | "svgz") {
+fn read(path: &Path, original_path: &Path) -> Result<Vec<u8>> {
+    let limit = if [path, original_path]
+        .iter()
+        .any(|path| matches!(candy_core::extension(path).as_str(), "svg" | "svgz"))
+    {
         candy_core::svg::MAX_SVG_BYTES
     } else {
         candy_core::input::MAX_INPUT_BYTES
@@ -167,6 +170,10 @@ pub fn type_hint(path: &Path) -> Option<String> {
     let identifier = kind.identifier().to_string();
     // Unknown extensions get a dynamic placeholder type that names no format.
     (!identifier.starts_with("dyn.")).then_some(identifier)
+}
+
+fn source_hint(path: &Path, original_hint: Option<&str>) -> Option<String> {
+    original_hint.map(str::to_owned).or_else(|| type_hint(path))
 }
 
 /// Opens image file bytes with Image I/O and reads the first image's header
@@ -199,11 +206,27 @@ fn open(
 /// Decodes the first image of `path` as straight-alpha sRGB pixels with EXIF
 /// orientation applied. SVG is rasterized at the size `candy_core::svg` picks.
 pub fn load(path: &Path) -> Result<RgbaImage> {
-    let bytes = read(path)?;
-    if candy_core::svg::is_svg(path, &bytes) {
-        return candy_core::svg::render(&bytes, path.parent());
+    let resolved = path
+        .canonicalize()
+        .with_context(|| format!("Cannot resolve {}", path.display()))?;
+    let bytes = read(&resolved, path)?;
+    load_snapshot_with_hint(&bytes, &resolved, type_hint(path).as_deref())
+}
+
+/// Decode a previously read file snapshot. Pass its resolved path so SVG
+/// resources and camera RAW hints use the same file identity as the read.
+pub fn load_snapshot(bytes: &[u8], path: &Path) -> Result<RgbaImage> {
+    load_snapshot_with_hint(bytes, path, None)
+}
+
+/// Decode a resolved file snapshot while preserving a caller's filename hint,
+/// such as a `.cr3` symlink pointing to an extensionless camera RAW file.
+pub fn load_snapshot_with_hint(bytes: &[u8], path: &Path, hint: Option<&str>) -> Result<RgbaImage> {
+    candy_core::input::check_size(bytes.len() as u64, candy_core::input::MAX_INPUT_BYTES)?;
+    if candy_core::svg::is_svg(path, bytes) {
+        return candy_core::svg::render(bytes, path.parent());
     }
-    decode(&bytes, type_hint(path).as_deref())
+    decode(bytes, source_hint(path, hint).as_deref())
 }
 
 /// Fitted pixels and the original file properties from the same read.
@@ -213,21 +236,31 @@ pub struct ImagePreview {
     pub file_size: u64,
 }
 
+/// Decode a bounded display preview. JPEG marker completeness is checked, but
+/// native thumbnail decoding may skip damaged entropy data outside its needs.
+/// Editing and saving always use the full decode path, never these pixels.
 pub fn load_preview(path: &Path, max_width: u32, max_height: u32) -> Result<ImagePreview> {
     ensure!(
         max_width > 0 && max_height > 0,
         "Preview bounds must be positive"
     );
-    let bytes = read(path)?;
-    let (pixels, metadata) = if candy_core::svg::is_svg(path, &bytes) {
+    let hint = type_hint(path);
+    let original_path = path;
+    let path = path
+        .canonicalize()
+        .with_context(|| format!("Cannot resolve {}", path.display()))?;
+    let bytes = read(&path, original_path)?;
+    let hint = source_hint(&path, hint.as_deref());
+    let (pixels, metadata) = if candy_core::svg::is_svg(&path, &bytes) {
         let (pixels, (width, height)) =
             candy_core::svg::render_preview(&bytes, path.parent(), max_width, max_height)?;
         (pixels, svg_metadata(width, height))
     } else {
         autoreleasepool(|_| -> Result<_> {
-            let (source, uti, props) = open(&bytes, type_hint(path).as_deref())?;
+            let (source, uti, props) = open(&bytes, hint.as_deref())?;
             let metadata = native_metadata(&source, uti, &props)?;
             validate_dimensions(metadata.width, metadata.height)?;
+            validate_encoded_pixels(&bytes, &metadata.uti)?;
             // Decode at about the fitted size, then resize to exactly what
             // `candy_core::preview` gives the full image: Image I/O rounds a
             // thumbnail's shorter side differently for different formats.
@@ -249,6 +282,7 @@ pub fn load_preview(path: &Path, max_width: u32, max_height: u32) -> Result<Imag
             let thumb = unsafe { source.thumbnail_at_index(0, Some(options.as_opaque())) }
                 .context("Image I/O could not decode the preview")?;
             let mut pixels = straight_rgba(&thumb)?;
+            validate_decode_status(&source)?;
             if pixels.dimensions() != (fit_width, fit_height) {
                 pixels = candy_core::resize_preview(&pixels, fit_width, fit_height)?;
             }
@@ -274,8 +308,10 @@ pub fn load_bytes(bytes: &[u8]) -> Result<RgbaImage> {
 
 fn decode(bytes: &[u8], hint: Option<&str>) -> Result<RgbaImage> {
     autoreleasepool(|_| {
-        let (source, _, props) = open(bytes, hint)?;
+        let (source, uti, props) = open(bytes, hint)?;
         let (width, height) = source_dimensions(&props)?;
+        validate_dimensions(width, height)?;
+        validate_encoded_pixels(bytes, &uti)?;
         decode_source(&source, width, height, source_orientation(&props))
     })
 }
@@ -296,10 +332,105 @@ fn decode_source(
     let cg_image = unsafe { source.image_at_index(0, None) }
         .context("Image I/O could not decode the image")?;
     let mut image = DynamicImage::ImageRgba8(straight_rgba(&cg_image)?);
+    validate_decode_status(source)?;
     if let Some(orientation) = image::metadata::Orientation::from_exif(orientation) {
         image.apply_orientation(orientation);
     }
     Ok(image.into_rgba8())
+}
+
+fn validate_decode_status(source: &CGImageSource) -> Result<()> {
+    // Some codecs provide a partially decoded CGImage even on unexpected EOF.
+    // Check after consuming the pixels, since decoding may be deferred.
+    let status = unsafe { source.status_at_index(0) };
+    ensure!(
+        status == CGImageSourceStatus::StatusComplete,
+        "Image data is incomplete or damaged (decoder status {})",
+        status.0
+    );
+    Ok(())
+}
+
+fn validate_encoded_pixels(bytes: &[u8], uti: &str) -> Result<()> {
+    if uti == "public.jpeg" {
+        return validate_jpeg_ending(bytes).context("Incomplete or damaged JPEG data");
+    }
+    if uti != "public.png" {
+        return Ok(());
+    }
+    // Image I/O can report a truncated PNG as complete and fill missing rows
+    // with transparent pixels. Validate the compressed stream and chunk CRCs
+    // independently, one row at a time, before trusting its color conversion.
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
+    decoder.ignore_checksums(false);
+    let mut reader = decoder
+        .read_info()
+        .context("Incomplete or damaged PNG header")?;
+    validate_dimensions(reader.info().width, reader.info().height)?;
+    while reader
+        .next_row()
+        .context("Incomplete or damaged PNG pixels")?
+        .is_some()
+    {}
+    reader
+        .finish()
+        .context("Incomplete or damaged PNG ending")?;
+    Ok(())
+}
+
+/// Native thumbnail decoding may finish before it reaches a missing JPEG end
+/// marker. Walk segments and entropy-coded scans to locate the actual EOI,
+/// excluding marker-looking bytes in EXIF thumbnails or stuffed scan data.
+/// Trailing application data after EOI is permitted by existing JPEG readers.
+fn validate_jpeg_ending(bytes: &[u8]) -> Result<()> {
+    ensure!(
+        bytes.starts_with(&[0xff, 0xd8]),
+        "Missing JPEG start marker"
+    );
+    let mut offset = 2;
+    let mut in_scan = false;
+    let mut saw_scan = false;
+    loop {
+        if in_scan {
+            while bytes.get(offset).is_some_and(|byte| *byte != 0xff) {
+                offset += 1;
+            }
+        }
+        ensure!(bytes.get(offset) == Some(&0xff), "Missing JPEG marker");
+        while bytes.get(offset) == Some(&0xff) {
+            offset += 1;
+        }
+        let marker = *bytes.get(offset).context("Missing JPEG end marker")?;
+        offset += 1;
+        match marker {
+            0x00 => {
+                ensure!(in_scan, "Stuffed byte outside JPEG scan");
+                continue;
+            }
+            0x01 | 0xd0..=0xd7 => continue, // TEM and restart markers have no length.
+            0xd8 => bail!("Unexpected JPEG start marker"),
+            0xd9 => {
+                ensure!(saw_scan, "JPEG contains no pixel scan");
+                return Ok(());
+            }
+            _ => {}
+        }
+        let length_bytes = bytes
+            .get(offset..offset + 2)
+            .context("Missing JPEG segment length")?;
+        let length = usize::from(u16::from_be_bytes([length_bytes[0], length_bytes[1]]));
+        ensure!(
+            length >= 2 && length <= bytes.len() - offset,
+            "Truncated JPEG segment"
+        );
+        offset += length;
+        // DNL can appear inside a scan. Other variable-length markers end the
+        // current scan until the next SOS, including in progressive JPEGs.
+        in_scan = marker == 0xda || (in_scan && marker == 0xdc);
+        saw_scan |= marker == 0xda;
+    }
 }
 
 /// Image I/O can already supply tightly packed straight-alpha sRGB pixels,
@@ -473,13 +604,19 @@ impl Metadata {
 }
 
 pub fn inspect(path: &Path) -> Result<Metadata> {
-    let bytes = read(path)?;
-    if candy_core::svg::is_svg(path, &bytes) {
+    let hint = type_hint(path);
+    let original_path = path;
+    let path = path
+        .canonicalize()
+        .with_context(|| format!("Cannot resolve {}", path.display()))?;
+    let bytes = read(&path, original_path)?;
+    let hint = source_hint(&path, hint.as_deref());
+    if candy_core::svg::is_svg(&path, &bytes) {
         let (width, height) = candy_core::svg::dimensions(&bytes, path.parent())?;
         return Ok(svg_metadata(width, height));
     }
     autoreleasepool(|_| {
-        let (source, uti, props) = open(&bytes, type_hint(path).as_deref())?;
+        let (source, uti, props) = open(&bytes, hint.as_deref())?;
         native_metadata(&source, uti, &props)
     })
 }
@@ -493,10 +630,30 @@ pub struct ImageInspection {
 }
 
 pub fn inspect_with_pixels(path: &Path) -> Result<ImageInspection> {
-    let bytes = read(path)?;
+    let resolved = path
+        .canonicalize()
+        .with_context(|| format!("Cannot resolve {}", path.display()))?;
+    let bytes = read(&resolved, path)?;
+    inspect_snapshot_with_hint(&bytes, &resolved, type_hint(path).as_deref())
+}
+
+/// Inspect and decode one file snapshot, preserving headers if its pixels are
+/// damaged. `path` must identify the resolved source of `bytes`.
+pub fn inspect_snapshot(bytes: &[u8], path: &Path) -> Result<ImageInspection> {
+    inspect_snapshot_with_hint(bytes, path, None)
+}
+
+/// Inspect a resolved snapshot using the original filename's Image I/O hint.
+/// When the caller has no hint, the resolved filename remains the fallback.
+pub fn inspect_snapshot_with_hint(
+    bytes: &[u8],
+    path: &Path,
+    hint: Option<&str>,
+) -> Result<ImageInspection> {
+    candy_core::input::check_size(bytes.len() as u64, candy_core::input::MAX_INPUT_BYTES)?;
     let file_size = bytes.len() as u64;
-    if candy_core::svg::is_svg(path, &bytes) {
-        let image = candy_core::svg::render(&bytes, path.parent())?;
+    if candy_core::svg::is_svg(path, bytes) {
+        let image = candy_core::svg::render(bytes, path.parent())?;
         return Ok(ImageInspection {
             metadata: svg_metadata(image.width(), image.height()),
             file_size,
@@ -504,14 +661,18 @@ pub fn inspect_with_pixels(path: &Path) -> Result<ImageInspection> {
         });
     }
     autoreleasepool(|_| {
-        let (source, uti, props) = open(&bytes, type_hint(path).as_deref())?;
+        let (source, uti, props) = open(bytes, source_hint(path, hint).as_deref())?;
         let metadata = native_metadata(&source, uti, &props)?;
-        let pixels = decode_source(
-            &source,
-            metadata.width,
-            metadata.height,
-            metadata.orientation,
-        );
+        let pixels = validate_dimensions(metadata.width, metadata.height)
+            .and_then(|()| validate_encoded_pixels(bytes, &metadata.uti))
+            .and_then(|()| {
+                decode_source(
+                    &source,
+                    metadata.width,
+                    metadata.height,
+                    metadata.orientation,
+                )
+            });
         Ok(ImageInspection {
             metadata,
             file_size,
@@ -588,8 +749,9 @@ pub fn vision_rect(
     )
 }
 
-/// Saves `image` at `path`; the extension selects the format. HEIC, AVIF, TIFF
-/// (LZW), BMP and JPEG 2000 go through Image I/O, the rest through `candy_core`.
+/// Saves `image` at `path`; the extension selects the format. HEIC, AVIF, BMP
+/// and JPEG 2000 go through Image I/O. TIFF uses straight-alpha LZW encoding;
+/// the rest go through `candy_core`.
 pub fn save(image: &RgbaImage, path: &Path, overwrite: bool) -> Result<()> {
     save_with_options(image, path, overwrite, candy_core::SaveOptions::default())
 }
@@ -600,6 +762,18 @@ pub fn save_with_options(
     overwrite: bool,
     options: candy_core::SaveOptions,
 ) -> Result<()> {
+    save_with_options_checked(image, path, overwrite, options, |_| Ok(())).map(|_| ())
+}
+
+/// Check the destination under Candy's publication lock after encoding and
+/// immediately before replacement; return the version actually written.
+pub fn save_with_options_checked(
+    image: &RgbaImage,
+    path: &Path,
+    overwrite: bool,
+    options: candy_core::SaveOptions,
+    check: impl FnOnce(&Path) -> Result<()>,
+) -> Result<candy_core::FileVersion> {
     let extension = candy_core::extension(path);
     options.validate(&extension)?;
     if let Some((uti, name)) = image_io_format(&extension) {
@@ -612,11 +786,11 @@ pub fn save_with_options(
             uti,
             f64::from(options.quality_for(&extension)) / 100.0,
         )?;
-        candy_core::write_atomic(path, overwrite, |file| {
+        candy_core::write_atomic_checked(path, overwrite, check, |file| {
             std::io::Write::write_all(file, &bytes).context("Cannot write the output file")
         })
     } else if candy_core::export_format(&extension).is_some() {
-        candy_core::save_atomic_with_options(image, path, overwrite, options)
+        candy_core::save_atomic_with_options_checked(image, path, overwrite, options, check)
     } else {
         bail!("Save as PNG, JPEG, WebP, HEIC, AVIF, TIFF, GIF, BMP, JPEG 2000 or TGA")
     }
@@ -631,13 +805,16 @@ pub fn can_encode(uti: &str) -> bool {
     identifiers.iter().any(|kind| kind.to_string() == uti)
 }
 
-/// Encodes `image` with Image I/O as `uti` and returns the file bytes. Lossy
-/// formats use `LOSSY_QUALITY`; TIFF uses LZW compression.
+/// Encodes `image` as `uti` and returns the file bytes. Lossy Image I/O formats
+/// use `LOSSY_QUALITY`; TIFF uses straight-alpha LZW compression.
 pub fn encode(image: &RgbaImage, uti: &str) -> Result<Vec<u8>> {
     encode_with_quality(image, uti, LOSSY_QUALITY)
 }
 
 fn encode_with_quality(image: &RgbaImage, uti: &str, quality: f64) -> Result<Vec<u8>> {
+    if uti == "public.tiff" {
+        return encode_tiff(image);
+    }
     // Image I/O can reject exactly 1.0 for HEIC (including macOS 14 VMs)
     // and AVIF. This endpoint's availability depends on the native encoder.
     // Use the highest lossy setting for quality 100. Keep enough distance
@@ -656,17 +833,9 @@ fn encode_with_quality(image: &RgbaImage, uti: &str, quality: f64) -> Result<Vec
         let destination = unsafe { CGImageDestination::with_data(&data, &kind, 1, None) }
             .with_context(|| format!("Image I/O cannot encode {uti}"))?;
         let quality = CFNumber::new_f64(quality);
-        let lzw = CFNumber::new_i32(5);
-        let tiff = CFDictionary::<CFString, CFType>::from_slices(
-            &[unsafe { kCGImagePropertyTIFFCompression }],
-            &[&lzw],
-        );
         let properties = CFDictionary::<CFString, CFType>::from_slices(
-            &[
-                unsafe { kCGImageDestinationLossyCompressionQuality },
-                unsafe { kCGImagePropertyTIFFDictionary },
-            ],
-            &[&quality, &tiff],
+            &[unsafe { kCGImageDestinationLossyCompressionQuality }],
+            &[&quality],
         );
         unsafe { destination.add_image(&cg_image, Some(properties.as_opaque())) };
         ensure!(
@@ -675,6 +844,33 @@ fn encode_with_quality(image: &RgbaImage, uti: &str, quality: f64) -> Result<Vec
         );
         Ok(data.to_vec())
     })
+}
+
+fn encode_tiff(image: &RgbaImage) -> Result<Vec<u8>> {
+    use tiff::{
+        encoder::{Compression, TiffEncoder, colortype::RGBA8},
+        tags::{ExtraSamples, Tag},
+    };
+    validate_dimensions(image.width(), image.height())?;
+    let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))
+        .context("Cannot create sRGB color space")?;
+    let profile = CGColorSpace::icc_data(Some(&space)).context("Cannot read the sRGB profile")?;
+    let mut output = Cursor::new(Vec::new());
+    {
+        let mut encoder = TiffEncoder::new(&mut output)?.with_compression(Compression::Lzw);
+        let mut frame = encoder.new_image::<RGBA8>(image.width(), image.height())?;
+        // Image I/O's TIFF encoder premultiplies in eight bits, irreversibly
+        // quantizing low-alpha RGB. Store explicit unassociated alpha instead.
+        frame.encoder().write_tag(
+            Tag::ExtraSamples,
+            &[ExtraSamples::UnassociatedAlpha.to_u16()][..],
+        )?;
+        frame
+            .encoder()
+            .write_tag(Tag::IccProfile, profile.to_vec().as_slice())?;
+        frame.write_data(image.as_raw())?;
+    }
+    Ok(output.into_inner())
 }
 
 // Pass owned RGBA pixels directly, avoiding a PNG encode/decode round trip.
@@ -774,6 +970,28 @@ mod tests {
     use image::Rgba;
 
     #[test]
+    fn jpeg_marker_validation_skips_metadata_stuffing_and_restart_markers() {
+        let scan = [
+            0xff, 0xd8, // SOI
+            0xff, 0xef, 0x00, 0x04, 0xff, 0xd9, // Embedded EOI in APP15
+            0xff, 0xda, 0x00, 0x02, // SOS header (marker-walk fixture only)
+            0x12, 0xff, 0x00, 0x34, 0xff, 0xd0, 0x56, // Stuffing and restart
+        ];
+        assert!(validate_jpeg_ending(&scan).is_err());
+        let mut complete = scan.to_vec();
+        complete.extend_from_slice(&[0xff, 0xff, 0xd9]); // Fill byte before EOI
+        assert!(validate_jpeg_ending(&complete).is_ok());
+        complete.extend_from_slice(b"trailing application data");
+        assert!(validate_jpeg_ending(&complete).is_ok());
+        for length in 0..scan.len() {
+            assert!(validate_jpeg_ending(&scan[..length]).is_err());
+        }
+        let mut progressive = scan.to_vec();
+        progressive.extend_from_slice(&[0xff, 0xc4, 0, 2, 0xff, 0xda, 0, 2, 0x78, 0xff, 0xd9]);
+        assert!(validate_jpeg_ending(&progressive).is_ok());
+    }
+
+    #[test]
     fn filename_hints_name_camera_raw_types_and_skip_unknown_extensions() {
         for (name, expected) in [
             ("a.NEF", Some("com.nikon.raw-image")),
@@ -792,6 +1010,26 @@ mod tests {
         ] {
             assert_eq!(format_name(uti), name, "{uti}");
         }
+    }
+
+    #[test]
+    fn source_hints_keep_alias_extensions_and_fall_back_to_resolved_names() {
+        let raw_name = Path::new("photo.cr3");
+        let raw_hint = type_hint(raw_name).unwrap();
+        let extensionless = Path::new("original");
+        assert_eq!(
+            source_hint(extensionless, Some(&raw_hint)),
+            Some(raw_hint.clone())
+        );
+        assert_eq!(
+            source_hint(raw_name, type_hint(extensionless).as_deref()),
+            Some(raw_hint.clone())
+        );
+        assert_eq!(
+            source_hint(Path::new("preview.tiff"), Some(&raw_hint)),
+            Some(raw_hint)
+        );
+        assert_eq!(source_hint(extensionless, None), None);
     }
 
     #[test]

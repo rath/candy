@@ -4,7 +4,10 @@
 #![allow(clippy::missing_safety_doc)]
 
 use anyhow::{Context, Result, ensure};
-use candy_core::{History, Operation, OriginalFile, PixelRect, Rotation, SaveOptions, WebpMode};
+use candy_core::{
+    FileVersion, History, Operation, OriginalFile, OutputState, PixelRect, Rotation, SaveOptions,
+    WebpMode,
+};
 use image::RgbaImage;
 use std::{
     ffi::{CStr, CString, c_char},
@@ -18,7 +21,12 @@ pub struct CandyDocument {
     history: History,
     source: Option<OriginalFile>,
     saved: Option<u64>,
+    output: Option<SavedOutput>,
     revision: u64,
+}
+struct SavedOutput {
+    requested: PathBuf,
+    version: FileVersion,
 }
 pub struct CandyImage(Arc<RgbaImage>);
 
@@ -142,6 +150,7 @@ impl CandyDocument {
             history,
             source,
             saved: if dirty { None } else { Some(0) },
+            output: None,
             revision: 0,
         }
     }
@@ -167,9 +176,14 @@ pub unsafe extern "C" fn candy_document_open(
     error: *mut *mut c_char,
 ) -> *mut CandyDocument {
     guarded(error, || {
-        let file = unsafe { path(file)? }.canonicalize()?;
+        let file = unsafe { path(file)? };
         let source = OriginalFile::open(&file)?;
-        let image = candy_macos::load(&file)?;
+        let hint = candy_macos::type_hint(&file).or_else(|| candy_macos::type_hint(source.path()));
+        let image = candy_macos::load_snapshot_with_hint(
+            &source.read_bytes()?,
+            source.path(),
+            hint.as_deref(),
+        )?;
         Ok(Box::into_raw(Box::new(CandyDocument::new(
             image,
             Some(source),
@@ -351,7 +365,22 @@ pub unsafe extern "C" fn candy_document_save_with_options(
         if let Some(source) = &d.source {
             source.protect(&file)?;
         }
-        candy_macos::save_with_options(d.image(), &file, true, options)?;
+        let requested = std::path::absolute(&file)?;
+        let output = match &d.output {
+            Some(saved) if saved.requested == requested || saved.version.matches_path(&file)? => {
+                OutputState::Existing(saved.version.clone())
+            }
+            _ => OutputState::capture(&file)?,
+        };
+        output.verify_at(&file)?;
+        let version =
+            candy_macos::save_with_options_checked(d.image(), &file, true, options, |path| {
+                if let Some(source) = &d.source {
+                    source.protect(path)?;
+                }
+                output.verify_at(path)
+            })?;
+        d.output = Some(SavedOutput { requested, version });
         d.saved = Some(d.history.state_id());
         Ok(1)
     })
@@ -662,6 +691,43 @@ mod tests {
             let alias_c = CString::new(alias.to_str().unwrap()).unwrap();
             assert_eq!(candy_document_save(&mut d, alias_c.as_ptr(), &mut error), 0);
             candy_error_free(error);
+        }
+    }
+
+    #[test]
+    fn repeated_saves_reject_a_retargeted_parent_and_keep_the_document_dirty() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        let alias = temp.path().join("alias");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        std::os::unix::fs::symlink(&first, &alias).unwrap();
+        let path = CString::new(alias.join("output.png").to_str().unwrap()).unwrap();
+        let mut d = document();
+        let mut error = ptr::null_mut();
+        unsafe {
+            assert_eq!(candy_document_save(&mut d, path.as_ptr(), &mut error), 1);
+            let saved = std::fs::read(first.join("output.png")).unwrap();
+            std::fs::write(second.join("output.png"), b"external").unwrap();
+            std::fs::remove_file(&alias).unwrap();
+            std::os::unix::fs::symlink(&second, &alias).unwrap();
+            d.apply(Operation::Rotate(Rotation::Clockwise)).unwrap();
+            assert_eq!(candy_document_save(&mut d, path.as_ptr(), &mut error), 0);
+            assert!(!error.is_null());
+            candy_error_free(error);
+            assert_eq!(candy_document_state(&mut d, &mut error).dirty, 1);
+            assert_eq!(std::fs::read(first.join("output.png")).unwrap(), saved);
+            assert_eq!(
+                std::fs::read(second.join("output.png")).unwrap(),
+                b"external"
+            );
+            let recovery = CString::new(second.join("recovery.png").to_str().unwrap()).unwrap();
+            assert_eq!(
+                candy_document_save(&mut d, recovery.as_ptr(), &mut error),
+                1
+            );
+            assert_eq!(candy_document_state(&mut d, &mut error).dirty, 0);
         }
     }
 

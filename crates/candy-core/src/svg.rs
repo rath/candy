@@ -33,17 +33,36 @@ pub const MAX_SVG_BYTES: usize = 32 * 1024 * 1024;
 pub const UTI: &str = "public.svg-image";
 
 /// Whether `bytes`, read from `path`, are an SVG document. The `svg` and
-/// `svgz` extensions are trusted; otherwise the text must open with an XML tag
-/// and name an `<svg` root within its first kibibyte, since Image I/O cannot
-/// sniff SVG itself.
+/// `svgz` extensions and gzip signatures are trusted; otherwise inspect the
+/// XML document's root,
+/// including namespace prefixes and comments before it. Keep sniffing under
+/// the same byte limit as rendering, since Image I/O cannot sniff SVG itself.
 pub fn is_svg(path: &Path, bytes: &[u8]) -> bool {
     match crate::extension(path).as_str() {
         "svg" | "svgz" => true,
         _ => {
-            let head = &bytes[..bytes.len().min(1024)];
-            let head = String::from_utf8_lossy(head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head));
-            let text = head.trim_start();
-            text.starts_with('<') && text.contains("<svg")
+            if bytes.starts_with(&[0x1f, 0x8b]) {
+                return true;
+            }
+            if bytes.len() > MAX_SVG_BYTES {
+                return false;
+            }
+            let Ok(text) = std::str::from_utf8(bytes) else {
+                return false;
+            };
+            let text = text.trim_start_matches('\u{feff}').trim_start();
+            let options = usvg::roxmltree::ParsingOptions {
+                allow_dtd: true,
+                ..Default::default()
+            };
+            let Ok(document) = usvg::roxmltree::Document::parse_with_options(text, options) else {
+                return false;
+            };
+            let root = document.root_element().tag_name();
+            root.name() == "svg"
+                && root
+                    .namespace()
+                    .is_none_or(|namespace| namespace == "http://www.w3.org/2000/svg")
         }
     }
 }
@@ -262,6 +281,7 @@ mod tests {
         let svg = Path::new("drawing.SVG");
         assert!(is_svg(svg, b""));
         assert!(is_svg(Path::new("drawing.svgz"), b"\x1f\x8b"));
+        assert!(is_svg(Path::new("drawing"), b"\x1f\x8b"));
         let unknown = Path::new("drawing");
         assert!(is_svg(unknown, HALF_RED.as_bytes()));
         assert!(is_svg(
@@ -271,6 +291,18 @@ mod tests {
         assert!(!is_svg(unknown, b"<html><body>svg</body></html>"));
         assert!(!is_svg(Path::new("photo.png"), b"\x89PNG\r\n\x1a\n"));
         assert!(!is_svg(unknown, b"\xff\xd8<svg"));
+        assert!(is_svg(
+            unknown,
+            b"<s:svg xmlns:s='http://www.w3.org/2000/svg'/>"
+        ));
+        assert!(is_svg(
+            unknown,
+            format!("<!--{}-->{HALF_RED}", "x".repeat(1400)).as_bytes()
+        ));
+        assert!(!is_svg(unknown, b"<html><svg/></html>"));
+        assert!(!is_svg(unknown, b"<html><!--<svg/>--></html>"));
+        assert!(!is_svg(unknown, b"<s:svg xmlns:s='urn:other'/>"));
+        assert!(is_svg(unknown, b"<!DOCTYPE svg [<!ENTITY color 'red'>]><svg xmlns='http://www.w3.org/2000/svg'><rect fill='&color;'/></svg>"));
     }
 
     #[test]
@@ -328,6 +360,18 @@ mod tests {
         assert_eq!(*image.get_pixel(170, 170), Rgba([255, 0, 0, 255]));
         assert_eq!(*image.get_pixel(512, 170), Rgba([0, 0, 255, 255]));
         assert_eq!(*image.get_pixel(853, 170), Rgba([0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn named_pipe_references_are_skipped_without_waiting_for_a_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let pipe = dir.path().join("inner.svg");
+        let name = std::ffi::CString::new(pipe.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: The pathname is NUL terminated and belongs to this test.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/><image width="10" height="10" href="inner.svg"/></svg>"#;
+        let rendered = render(svg.as_bytes(), Some(dir.path())).unwrap();
+        assert_eq!(rendered[(0, 0)], Rgba([255, 0, 0, 255]));
     }
 
     #[test]

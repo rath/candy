@@ -45,8 +45,222 @@ fn bytes_decode_like_files_without_a_format_hint() {
         candy_macos::load_bytes(&compressed.stdout).unwrap(),
         candy_macos::load(&fixture("sample.svg")).unwrap()
     );
+    let payload = dir.path().join("svg-payload");
+    std::fs::write(&payload, &compressed.stdout).unwrap();
+    let alias = dir.path().join("alias.svgz");
+    std::os::unix::fs::symlink(&payload, &alias).unwrap();
+    let expected = candy_macos::load(&fixture("sample.svg")).unwrap();
+    let expected_preview = candy_macos::load_preview(&fixture("sample.svg"), 64, 64)
+        .unwrap()
+        .pixels;
+    for path in [&payload, &alias] {
+        assert_eq!(candy_macos::load(path).unwrap(), expected);
+        assert_eq!(candy_macos::inspect(path).unwrap().format, Some("SVG"));
+        assert_eq!(
+            candy_macos::inspect_with_pixels(path)
+                .unwrap()
+                .pixels
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            candy_macos::load_preview(path, 64, 64).unwrap().pixels,
+            expected_preview
+        );
+    }
+    assert_eq!(
+        candy_macos::load_snapshot(&compressed.stdout, &payload).unwrap(),
+        expected
+    );
+    assert_eq!(
+        candy_macos::inspect_snapshot(&compressed.stdout, &payload)
+            .unwrap()
+            .pixels
+            .unwrap(),
+        expected
+    );
+    let hint = candy_macos::type_hint(&alias);
+    assert_eq!(
+        candy_macos::load_snapshot_with_hint(&compressed.stdout, &payload, hint.as_deref())
+            .unwrap(),
+        expected
+    );
+    assert_eq!(
+        candy_macos::inspect_snapshot_with_hint(&compressed.stdout, &payload, hint.as_deref())
+            .unwrap()
+            .pixels
+            .unwrap(),
+        expected
+    );
     for invalid in [&b""[..], &b"invalid"[..], &b"\x1f\x8bnot gzip"[..]] {
         assert!(candy_macos::load_bytes(invalid).is_err());
+    }
+}
+
+#[test]
+fn incomplete_images_are_rejected_but_inspection_preserves_their_headers() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["sample.png", "sample.jpg"] {
+        let bytes = std::fs::read(fixture(name)).unwrap();
+        for length in [bytes.len() / 2, bytes.len() - 2] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, &bytes[..length]).unwrap();
+            assert!(candy_macos::load(&path).is_err(), "{name} length {length}");
+            assert!(
+                candy_macos::load_bytes(&bytes[..length]).is_err(),
+                "{name} bytes {length}"
+            );
+            assert!(
+                candy_macos::load_preview(&path, 64, 64).is_err(),
+                "{name} preview {length}"
+            );
+            let inspection = candy_macos::inspect_with_pixels(&path).unwrap();
+            assert_eq!(inspection.metadata.display_dimensions(), (1000, 660));
+            assert!(inspection.pixels.is_err(), "{name} inspection {length}");
+        }
+    }
+}
+
+#[test]
+fn png_pixel_stream_checksums_are_validated() {
+    let mut bytes = std::fs::read(fixture("sample.png")).unwrap();
+    let mut offset = 8;
+    while offset + 12 <= bytes.len() {
+        let length = u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        if &bytes[offset + 4..offset + 8] == b"IDAT" {
+            // Corrupt the checksum, leaving all image bytes intact. Tolerant
+            // native decoders otherwise accept these pixels without error.
+            bytes[offset + 8 + length] ^= 1;
+            assert!(candy_macos::load_bytes(&bytes).is_err());
+            return;
+        }
+        offset += length + 12;
+    }
+    panic!("fixture must contain an IDAT chunk");
+}
+
+#[test]
+fn truncated_jpeg_with_an_appended_end_marker_cannot_be_used_for_editing() {
+    let mut bytes = std::fs::read(fixture("sample.jpg")).unwrap();
+    bytes.truncate(bytes.len() / 2);
+    bytes.extend_from_slice(&[0xff, 0xd9]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("incomplete.jpg");
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(candy_macos::load(&path).is_err());
+    assert!(candy_macos::load_bytes(&bytes).is_err());
+    let inspected = candy_macos::inspect_with_pixels(&path).unwrap();
+    assert_eq!(inspected.metadata.display_dimensions(), (1000, 660));
+    assert!(inspected.pixels.is_err());
+}
+
+#[test]
+fn tiff_preserves_straight_alpha_pixels_including_invisible_rgb() {
+    let original = image::RgbaImage::from_fn(256, 256, |alpha, row| {
+        image::Rgba([row as u8, (row / 2) as u8, (row / 4) as u8, alpha as u8])
+    });
+    let bytes = candy_macos::encode(&original, "public.tiff").unwrap();
+    assert_eq!(candy_macos::load_bytes(&bytes).unwrap(), original);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("alpha.tiff");
+    candy_macos::save(&original, &path, false).unwrap();
+    assert_eq!(candy_macos::load(&path).unwrap(), original);
+    assert_eq!(
+        candy_macos::inspect_with_pixels(&path)
+            .unwrap()
+            .pixels
+            .unwrap(),
+        original
+    );
+    let metadata = candy_macos::inspect(&path).unwrap();
+    assert!(metadata.has_alpha);
+    assert_eq!(metadata.depth, Some(8));
+    assert!(metadata.profile.is_some());
+}
+
+#[test]
+fn svg_stdin_detects_namespaces_and_long_leading_comments() {
+    let direct = r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"><rect width="4" height="2" fill="red"/></svg>"#;
+    let expected = candy_macos::load_bytes(direct.as_bytes()).unwrap();
+    let prefixed = direct
+        .replace("<svg ", "<s:svg ")
+        .replace("xmlns=", "xmlns:s=")
+        .replace("<rect ", "<s:rect ")
+        .replace("</svg>", "</s:svg>");
+    let commented = format!("<!--{}-->{direct}", "x".repeat(1400));
+    for svg in [prefixed, commented] {
+        assert_eq!(candy_macos::load_bytes(svg.as_bytes()).unwrap(), expected);
+    }
+}
+
+#[test]
+fn svg_symlinks_use_the_resolved_resource_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let drawings = dir.path().join("drawings");
+    std::fs::create_dir(&drawings).unwrap();
+    std::fs::write(drawings.join("part.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"><rect width="4" height="2" fill="red"/></svg>"#).unwrap();
+    let source = drawings.join("drawing.svg");
+    std::fs::write(&source, r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"><image href="part.svg" width="4" height="2"/></svg>"#).unwrap();
+    let alias = dir.path().join("alias.svg");
+    std::os::unix::fs::symlink(&source, &alias).unwrap();
+    let expected = candy_macos::load(&source).unwrap();
+    assert_eq!(expected[(0, 0)], image::Rgba([255, 0, 0, 255]));
+    assert_eq!(candy_macos::load(&alias).unwrap(), expected);
+    assert_eq!(
+        candy_macos::inspect(&alias).unwrap(),
+        candy_macos::inspect(&source).unwrap()
+    );
+    assert_eq!(
+        candy_macos::inspect_with_pixels(&alias)
+            .unwrap()
+            .pixels
+            .unwrap(),
+        expected
+    );
+    assert_eq!(
+        candy_macos::load_preview(&alias, 64, 64).unwrap().pixels,
+        candy_macos::load_preview(&source, 64, 64).unwrap().pixels
+    );
+    let bytes = std::fs::read(&source).unwrap();
+    assert_eq!(
+        candy_macos::load_snapshot(&bytes, &source).unwrap(),
+        expected
+    );
+    assert_eq!(
+        candy_macos::inspect_snapshot(&bytes, &source)
+            .unwrap()
+            .pixels
+            .unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn svg_symlink_byte_limits_apply_to_original_and_resolved_names() {
+    let dir = tempfile::tempdir().unwrap();
+    for (original, alias) in [("first", "alias.svg"), ("second.svgz", "alias")] {
+        let original = dir.path().join(original);
+        std::fs::File::create(&original)
+            .unwrap()
+            .set_len(candy_core::svg::MAX_SVG_BYTES as u64 + 1)
+            .unwrap();
+        let alias = dir.path().join(alias);
+        std::os::unix::fs::symlink(&original, &alias).unwrap();
+        let errors = [
+            candy_macos::load(&alias).unwrap_err(),
+            candy_macos::load_preview(&alias, 64, 64).err().unwrap(),
+            candy_macos::inspect(&alias).unwrap_err(),
+            candy_macos::inspect_with_pixels(&alias).err().unwrap(),
+        ];
+        for error in errors {
+            assert_eq!(
+                error
+                    .downcast_ref::<candy_core::input::InputTooLarge>()
+                    .unwrap()
+                    .limit,
+                candy_core::svg::MAX_SVG_BYTES
+            );
+        }
     }
 }
 
