@@ -9,6 +9,7 @@ authors.workspace = true
 [dependencies]
 anyhow.workspace = true
 image.workspace = true
+libc = "0.2"
 flate2 = "1"
 # Access the indexed frame before encoding so transparency can be reserved.
 gif = "0.14.2"
