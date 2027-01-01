@@ -125,6 +125,45 @@ private var fixture: URL {
     s.clearError()
     #expect(s.message == localized("Ready"))
   }
+  @Test func externalSaveConflictsKeepTheFileDirtyStateOutputAndSettings() async throws {
+    let s = try await loaded()
+    defer { s.invalidate() }
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let output = folder.appendingPathComponent("copy.jpg")
+    var settings = SaveSettings()
+    settings.qualities[.jpeg] = 23
+    let first = await withCheckedContinuation { continuation in
+      s.save(output, settings: settings) { continuation.resume(returning: $0) }
+    }
+    #expect(first && !s.dirty)
+
+    let external = try RustDocument.open(fixture)
+    try external.apply(.resize(30, 20))
+    _ = try external.save(output)
+    let externalBytes = try Data(contentsOf: output)
+    s.apply(.rotate(clockwise: true))
+    try await settled(s)
+    let revision = s.state?.revision
+    let preview = s.image?.dataProvider?.data as Data?
+    var draft = settings
+    draft.qualities[.jpeg] = 99
+    let saved = await withCheckedContinuation { continuation in
+      s.save(output, settings: draft) { continuation.resume(returning: $0) }
+    }
+    #expect(!saved && s.dirty && s.error != nil && s.ready)
+    #expect(s.output == output && s.saveSettings == settings)
+    #expect(s.state?.revision == revision && s.image?.dataProvider?.data as Data? == preview)
+    #expect(try Data(contentsOf: output) == externalBytes)
+
+    let recovered = folder.appendingPathComponent("recovered.jpg")
+    let savedAs = await withCheckedContinuation { continuation in
+      s.save(recovered) { continuation.resume(returning: $0) }
+    }
+    #expect(savedAs && !s.dirty && s.output == recovered && s.saveSettings == settings)
+    #expect(try Data(contentsOf: output) == externalBytes)
+  }
   @Test func failedOpensLeaveAReusableWindowAndRetryClearsTheError() async throws {
     let s = DocumentSession()
     let missing = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).png")
@@ -393,16 +432,12 @@ extension SessionTests {
     let original = Regions(
       boxes: [PixelRect(x: 20, y: 30, width: 100, height: 40)], active: 0)
     canvas.regions = original
-    let point = canvas.transform.screen(CGPoint(x: 800, y: 500))
-    let event = try #require(
-      NSEvent.mouseEvent(
-        with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0,
-        windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-    canvas.mouseDown(with: event)
+    try mouse(.leftMouseDown, canvas, at: CGPoint(x: 800, y: 500))
+    try mouse(.leftMouseDragged, canvas, at: CGPoint(x: 900, y: 550))
     #expect(canvas.regions.boxes.count == 2 && canvas.regions.active == 1)
     try escape(canvas)
     #expect(canvas.regions == original)
-    canvas.mouseUp(with: event)
+    try mouse(.leftMouseUp, canvas, at: CGPoint(x: 900, y: 550))
     try escape(canvas)
     #expect(canvas.regions == Regions())
   }

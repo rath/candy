@@ -3,8 +3,9 @@ import AppKit
 @MainActor
 final class DocumentSession {
   let id = UUID()
-  private let worker = DispatchQueue(label: "me.told.candy.app.document", qos: .userInitiated)
+  private let worker: DispatchQueue
   private var engine: RustDocument?
+  private var loadingTransfer: CLIImport?
   private(set) var state: DocumentState?
   private(set) var image: CGImage?
   private(set) var pixels: RustImage?
@@ -28,6 +29,14 @@ final class DocumentSession {
   var onRegions: (([PixelRect]) -> Void)?
   var dirty: Bool { state?.dirty ?? false }
   var ready: Bool { alive && engine != nil && !busy }
+  var loading: Bool { busy && engine == nil }
+
+  /// A document's engine is confined to this serial queue.
+  init(
+    worker: DispatchQueue = DispatchQueue(label: "me.told.candy.app.document", qos: .userInitiated)
+  ) {
+    self.worker = worker
+  }
 
   func invalidate() {
     alive = false
@@ -35,6 +44,10 @@ final class DocumentSession {
     pendingEdit = nil
     onChange = nil
     onRegions = nil
+    busy = false
+    detecting = false
+    loadingTransfer?.remove()
+    loadingTransfer = nil
   }
   private func begin(_ status: String) {
     busy = true
@@ -62,6 +75,7 @@ final class DocumentSession {
   }
   func load(_ url: URL, transfer: CLIImport?) {
     guard alive, !busy, engine == nil else { return }
+    loadingTransfer = transfer
     source = transfer == nil ? url : nil
     name = url.lastPathComponent
     begin(localized("Opening image…"))
@@ -74,6 +88,7 @@ final class DocumentSession {
       DispatchQueue.main.async { [self] in
         guard alive else { return }
         busy = false
+        loadingTransfer = nil
         switch result {
         case .success((let document, let rendered)):
           engine = document

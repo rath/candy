@@ -146,6 +146,12 @@ final class CanvasView: NSView {
         y: (bounds.height - imageSize.height * scale) / 2 + pan.y), scale: scale)
   }
   var zoomPercent: Int { Int((transform.scale * backing * 100).rounded()) }
+  var zoomDescription: String {
+    let value = Double(transform.scale * backing)
+    let precision: FloatingPointFormatStyle<Double>.Configuration.Precision =
+      value < 0.01 ? .significantDigits(1...2) : .fractionLength(0)
+    return value.formatted(.percent.precision(precision))
+  }
   func fit() {
     zoom = nil
     pan = .zero
@@ -417,10 +423,6 @@ final class CanvasView: NSView {
       }
     }
     if CGRect(origin: .zero, size: imageSize).contains(p) {
-      if tool == .text {
-        regions.boxes.append(PixelRect(x: UInt32(p.x), y: UInt32(p.y), width: 1, height: 1))
-        regions.active = regions.boxes.count - 1
-      }
       drag = .new(p)
     }
   }
@@ -430,7 +432,18 @@ final class CanvasView: NSView {
     let p = transform.image(screen)
     pointer = screen
     switch drag {
-    case .new(let start), .resize(let start):
+    case .new(let start):
+      let origin = transform.screen(start)
+      if tool == .text && hypot(screen.x - origin.x, screen.y - origin.y) < 3 { break }
+      guard let rect = PixelRect.between(start, p, size: imageSize) else { break }
+      if tool == .text {
+        regions.boxes.append(rect)
+        regions.active = regions.boxes.count - 1
+      } else {
+        regions.set(rect, tool: tool)
+      }
+      drag = .resize(start)
+    case .resize(let start):
       if let rect = PixelRect.between(start, p, size: imageSize) { regions.set(rect, tool: tool) }
     case .move(let start, let rect):
       var moved = rect
@@ -454,6 +467,7 @@ final class CanvasView: NSView {
   }
   override func mouseUp(with event: NSEvent) {
     if case .brush(let points) = drag { onStroke?(points) }
+    if case .new = drag, tool == .text { regions.active = prior.active }
     drag = nil
     needsDisplay = true
   }
@@ -497,7 +511,10 @@ final class CanvasView: NSView {
     guard enabled, image != nil, factor != 1 else { return }
     let current = transform
     let before = current.image(screen)
-    zoom = min(16, max(0.01, current.scale * backing * factor))
+    // Very tall images can fit below 1%. Keep zooming in the requested
+    // direction, down to one screen point along the image's longer side.
+    let minimum = min(0.01, backing / max(1, imageSize.width, imageSize.height))
+    zoom = min(16, max(minimum, current.scale * backing * factor))
     let after = transform.screen(before)
     pan.x += screen.x - after.x
     pan.y += screen.y - after.y

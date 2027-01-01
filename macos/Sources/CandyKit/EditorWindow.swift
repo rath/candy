@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 final class EditorWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate,
   NSMenuItemValidation, NSTextFieldDelegate
 {
-  let session = DocumentSession()
+  let session: DocumentSession
   let canvas = CanvasView()
   var onClosed: (() -> Void)?
   var onExtract: ((RustDocument, RenderedDocument, String) -> Void)?
@@ -49,7 +49,8 @@ final class EditorWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   private var userSized = false
   private var showWhenLoaded = false
 
-  init() {
+  init(session: DocumentSession = DocumentSession()) {
+    self.session = session
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 1120, height: 780),
       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false
@@ -541,7 +542,7 @@ final class EditorWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     }
   }
   func prepareClose(_ completion: @escaping @MainActor @Sendable (Bool) -> Void) {
-    guard let window, !prompting, !session.busy else {
+    guard let window, !prompting, !session.busy || session.loading else {
       completion(false)
       return
     }
@@ -574,7 +575,7 @@ final class EditorWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     if interactionBlocked { return false }
     if allowClose { return true }
-    if session.busy {
+    if session.busy && !session.loading {
       session.message = localized("Wait for the current edit or save to finish.")
       refreshStatus()
       return false
@@ -588,6 +589,7 @@ final class EditorWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     return false
   }
   func windowWillClose(_ notification: Notification) {
+    showWhenLoaded = false
     session.invalidate()
     onClosed?()
   }
@@ -680,7 +682,7 @@ final class EditorWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
       if let control = view as? NSControl { control.isEnabled = regionActionsEnabled }
     }
     refreshStatus()
-    if showWhenLoaded, !session.busy {
+    if showWhenLoaded, session.alive, !session.busy, !interactionBlocked {
       showWhenLoaded = false
       showWindow(nil)
     }
@@ -727,7 +729,7 @@ final class EditorWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegat
     if let error = session.error {
       status.stringValue = error
     } else if let state = session.state {
-      var parts = ["\(state.width) × \(state.height) px", "\(canvas.zoomPercent)%"]
+      var parts = ["\(state.width) × \(state.height) px", canvas.zoomDescription]
       if let r = canvas.regions.selected(tool) {
         parts.append("\(r.x), \(r.y) · \(r.width) × \(r.height) px")
       }

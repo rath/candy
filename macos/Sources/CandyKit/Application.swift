@@ -107,7 +107,8 @@ public final class CandyApplication: NSObject, NSApplicationDelegate, NSMenuItem
   }
   public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     guard !terminating else { return .terminateLater }
-    if editors.values.contains(where: { $0.session.busy || $0.prompting }) {
+    if editors.values.contains(where: { ($0.session.busy && !$0.session.loading) || $0.prompting })
+    {
       NSSound.beep()
       return .terminateCancel
     }
@@ -120,6 +121,9 @@ public final class CandyApplication: NSObject, NSApplicationDelegate, NSMenuItem
   }
   private func confirmTermination(_ documents: [EditorWindow], index: Int) {
     guard index < documents.count else {
+      // Quit is now committed. Cancel pending loads and remove their CLI handoffs
+      // before the process exits; a cancelled quit must leave those loads alive.
+      for editor in documents { editor.session.invalidate() }
       // Incoming CLI images were retained while the quit decision was pending.
       for url in queuedURLs { CLIImport.recognize(url)?.remove() }
       queuedURLs = []

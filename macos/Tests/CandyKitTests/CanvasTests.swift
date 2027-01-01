@@ -134,6 +134,78 @@ extension SessionTests {
     #expect(abs(moved.x - anchor.x) < 1e-6 && abs(moved.y - anchor.y) < 1e-6)
   }
 
+  @Test func tinyFitZoomsInTheRequestedDirectionAndKeepsANonzeroLabel() throws {
+    let editor = try loadedEditor()
+    defer { editor.session.invalidate() }
+    let canvas = editor.canvas
+    canvas.setFrameSize(CGSize(width: 560, height: 180))
+    canvas.imageSize = CGSize(width: 200, height: 65_535)
+    canvas.fit()
+    let initial = canvas.transform
+    #expect(canvas.zoomPercent == 0)
+    #expect(canvas.zoomDescription != 0.0.formatted(.percent.precision(.fractionLength(0))))
+
+    let scroll = try scrollEvent(y: -1)
+    let anchor = canvas.convert(scroll.locationInWindow, from: nil)
+    let pixel = initial.image(anchor)
+    canvas.scrollWheel(with: scroll)
+    #expect(canvas.transform.scale < initial.scale)
+    #expect(
+      abs(canvas.transform.scale - initial.scale * exp(scroll.scrollingDeltaY * 0.01)) < 1e-10)
+    let moved = canvas.transform.screen(pixel)
+    #expect(abs(moved.x - anchor.x) < 1e-6 && abs(moved.y - anchor.y) < 1e-6)
+    canvas.scrollWheel(with: try scrollEvent(y: 1))
+    #expect(abs(canvas.transform.scale - initial.scale) < 1e-10)
+
+    canvas.scrollWheel(with: try scrollEvent(y: -10_000))
+    let minimum = canvas.transform.scale
+    #expect(minimum > 0 && minimum * canvas.imageSize.height >= 1)
+    #expect(canvas.zoomDescription != 0.0.formatted(.percent.precision(.fractionLength(0))))
+    canvas.scrollWheel(with: scroll)
+    #expect(canvas.transform.scale == minimum)
+    canvas.scrollWheel(with: try scrollEvent(y: 1))
+    #expect(canvas.transform.scale > minimum)
+  }
+
+  @Test(arguments: [false, true])
+  func textBoxesRequireADragAndCancelledDragsRestoreTheActiveBox(hasBox: Bool) throws {
+    let editor = try loadedEditor()
+    defer { editor.session.invalidate() }
+    let canvas = editor.canvas
+    editor.selectTool(.text)
+    let original =
+      hasBox
+      ? Regions(boxes: [PixelRect(x: 20, y: 30, width: 100, height: 40)], active: 0)
+      : Regions()
+    canvas.regions = original
+    let start = CGPoint(x: 400, y: 200)
+    try mouse(.leftMouseDown, canvas, at: start)
+    #expect(canvas.regions.boxes == original.boxes)
+    try mouse(.leftMouseUp, canvas, at: start)
+    #expect(canvas.regions == original)
+
+    try mouse(.leftMouseDown, canvas, at: start)
+    try mouse(.leftMouseDragged, canvas, at: CGPoint(x: 401, y: 201))
+    try mouse(.leftMouseUp, canvas, at: start)
+    #expect(canvas.regions == original)
+
+    try mouse(.leftMouseDown, canvas, at: start)
+    try key(53, canvas)
+    #expect(canvas.regions == original)
+    try mouse(.leftMouseUp, canvas, at: start)
+
+    let end = CGPoint(x: 500, y: 250)
+    try mouse(.leftMouseDown, canvas, at: start)
+    try mouse(.leftMouseDragged, canvas, at: end)
+    #expect(canvas.regions.boxes.count == original.boxes.count + 1)
+    #expect(canvas.regions.active == original.boxes.count)
+    #expect(canvas.regions.boxes.last == PixelRect(x: 400, y: 200, width: 100, height: 50))
+    try key(53, canvas)
+    #expect(canvas.regions == original)
+    try mouse(.leftMouseUp, canvas, at: end)
+    #expect(canvas.regions == original)
+  }
+
   @Test(arguments: [Tool.select, .text])
   func resizingSmallBoxesUsesTheClosestHandleAndKeepsTheOppositePixel(tool: Tool) throws {
     let editor = try loadedEditor()
