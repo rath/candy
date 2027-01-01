@@ -82,17 +82,28 @@ live in the SwiftPM package under `macos`.
   symlink/hardlink aliases, and atomic output writes. CLI `--force` permits
   replacing a separate output, never the input; only an explicit `--in-place`
   writes over the input, through the same atomic replacement, keeping the file's
-  permissions and resolving a symlink to its target first.
+  permissions and resolving a symlink to its target first. Bind input bytes to
+  the observed file version. Recheck the input for in-place edits and the last
+  saved output for GUI saves immediately before publication, under the shared
+  directory lock. Conflicts must preserve external data and the dirty state.
+  Advisory locks coordinate Candy writers, not arbitrary other applications.
+- Mosaic regions apply sequentially to the already edited pixels. Overlaps must
+  never read original pixels back over an earlier mosaic. A CLI text mosaic
+  with zero detected boxes fails without writing any file.
 - Keep alpha-aware compositing and resize behavior. Removing alpha means
   compositing onto a color, not simply dropping the alpha channel.
 - Saving routes by extension through `candy_macos::save`. In `candy-core`, PNG,
   JPEG, lossless WebP and TGA use `image`, lossy WebP uses `webp`, and GIF uses
-  `gif` to reserve the transparent palette index. HEIC, AVIF, TIFF, BMP and
-  JPEG 2000 use Image I/O. Image I/O cannot read the alpha BMP the `image` crate
+  `gif` to reserve the transparent palette index. HEIC, AVIF, BMP and JPEG 2000
+  use Image I/O. TIFF uses `tiff` LZW encoding with unassociated alpha and the
+  native sRGB ICC profile to preserve low-alpha RGB. Image I/O cannot read the alpha BMP the `image` crate
   writes, and AVIF encoding exists only on newer macOS, so check `can_encode`
   instead of assuming. Loading a path passes its extension's type to Image I/O
   as a hint: camera RAW files are TIFF containers, and sniffing the bytes alone
-  returns their small embedded TIFF thumbnail. Loading accepts whatever Image
+  returns their small embedded TIFF thumbnail. Reject incomplete native decode
+  status, and independently validate PNG streams and JPEG marker completeness.
+  File paths and nested SVG references must open nonblocking regular files;
+  stdin remains the supported pipe input. Loading accepts whatever Image
   I/O decodes, plus SVG and SVGZ, which `candy_core::svg` rasterizes with resvg
   (longer side at least 1024 px, reduced to fit the pixel limit, system fonts
   loaded once on first text) before Image I/O ever sees the bytes. resvg is built without
@@ -129,7 +140,9 @@ live in the SwiftPM package under `macos`.
   Placeholder IDs come from a per-process pool that shares one high byte and
   rotates through foreground indices 16–255, so a replacement never reuses the
   index it replaces. Draw the replacement before deleting the old ID. The
-  session guard deletes live IDs and restores the screen.
+  session guard deletes live IDs and restores the screen. SIGTERM and SIGHUP
+  must reach the normal event-loop cleanup path. Paused playback parks its
+  worker and redraws only when an event changes visible state.
 - Match decoded previews to the current selection and pixel box by generation.
   Drop stale results before transmission. Re-query cell metrics on resize.
   Grid thumbnails are keyed by scan generation, path and tile size; keep only

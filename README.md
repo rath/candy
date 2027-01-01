@@ -249,8 +249,8 @@ output load tmux can also discard graphics commands. The browser draws from a
 pool of 240 image IDs, reserving two for viewer updates and keeping at most
 238 grid thumbnails. It repeats the cleanup of every ID it used on exit.
 Over SSH, a dropped inline upload can leave a blank preview. Press `r` to
-send it again. Normal exit restores the shell screen and terminal mode.
-SIGTERM and SIGHUP can leave the terminal in raw mode.
+send it again. Normal exit, SIGTERM and SIGHUP restore the shell screen and
+terminal mode, stop owned decoders and remove their temporary files.
 
 ## Editing
 
@@ -285,6 +285,9 @@ save, including for Save As; new documents start with the defaults.
 Original input paths, including
 symlink and hardlink aliases, are protected. Files are encoded before an atomic
 replacement, and closing unsaved documents prompts to save or discard.
+If another application changes or removes the last saved output, Save reports
+a conflict and keeps the document edited; use Save As to choose another path.
+The destination selected for Save As is also checked again after encoding.
 
 | Shortcut | Action |
 | --- | --- |
@@ -303,8 +306,10 @@ replacement, and closing unsaved documents prompts to save or discard.
 
 Actual Size maps one image pixel to one display backing pixel (so a 1000 px
 image occupies 500 logical points on a 2× Retina display). Fit never enlarges
-images beyond that size; manual zoom ranges from 1% to 1600%. A new window sizes
-itself to show its first image at Actual Size, or as large as the screen allows.
+images beyond that size. Manual zoom reaches 1600%; its minimum is 1% or one
+screen point along the longer image side, whichever is smaller. Percentages
+below 1% retain significant digits. A new window sizes itself to show its
+first image at Actual Size, or as large as the screen allows.
 
 In Resize, Keep ratio updates the other dimension as you type. Turning it
 back on uses the last dimension you edited.
@@ -313,13 +318,17 @@ OCR boxes are locked while detection runs. Other tools remain available, and
 detected boxes leave your selection intact. A successful edit discards results
 for the previous image. If the edit fails, Candy keeps the matching boxes.
 During quit confirmation all documents are locked. Canceling restores
-interaction and opens queued files.
+interaction and opens queued files. Pending image loads can be closed or
+cancelled by quitting; late results cannot reopen their windows.
+Creating a text box requires a drag; a click does not create a one-pixel box.
 
 Text detection finds candidate bounds without transcribing the words. It uses
 Vision's text-region detector with full-resolution pixels supplied directly,
 avoiding PNG conversion and OCR language-model startup even on images without text. It can miss text or mistake graphics for text. Review the detected
 regions before sharing an edited image;
 mosaic is a visual effect, not a guarantee of irreversible redaction.
+Overlapping boxes are applied in order to the already processed pixels, as
+with separate mosaic edits; later boxes do not restore the original detail.
 
 ## CLI edits
 
@@ -351,10 +360,22 @@ Use `--force` to replace an existing output. Only `--in-place` can replace
 the input. Candy follows symlinks to the target file. In-place edits require
 Image I/O to report a single image or frame and the target extension to
 support saving in the original format. Candy replaces the file atomically
-and keeps its permissions. Use `-o` to edit the first frame of an animation,
+and keeps its permissions. It refuses replacement if the input changed since
+it was read, and rejects incomplete or damaged pixel data. Use `-o` to edit
+the first frame of an animation,
 convert formats, or keep the original. Re-encoding removes metadata such as
 EXIF and recompresses lossy formats. Run `candy --help` or
 `candy <command> --help` for details.
+
+`mosaic --text` exits with status 1 when no text regions are detected. It does
+not rewrite the input or create an output file in that case.
+
+For in-place edits and editor saves, Candy checks the file identity, size,
+modification timestamp and change timestamp before replacement. A short advisory directory lock serializes this check
+and replacement between Candy writers. Other applications may ignore that
+lock; the filesystem does not provide an atomic version-check-and-replace
+operation, so concurrent writes in the final check/rename interval cannot be
+fully excluded.
 
 All CLI editing commands accept `--quality <1–100>` for JPEG, lossy WebP,
 HEIC, AVIF and JPEG 2000. WebP defaults to lossless; select
@@ -385,14 +406,20 @@ sets `pixels` to `null` and gives the reason in `pixels_error`.
 Images are edited as 8-bit sRGB RGBA. EXIF orientation is applied on load;
 source metadata, HDR data and wide-gamut profiles are not retained on export.
 JPEG exports flatten transparency onto white; GIF keeps pixels at or above 50%
-alpha and drops the rest. AVIF saving needs an Image I/O with an AVIF encoder,
+alpha and drops the rest. TIFF uses LZW with unassociated alpha and an sRGB
+profile to retain all RGBA channels, including colors at very low alpha.
+AVIF saving needs an Image I/O with an AVIF encoder,
 which arrived after macOS 14 (verified on macOS 26); older systems explain this
 when asked. RAW files are developed with Image I/O's defaults. Camera RAW is
 recognized by its filename extension; RAW data piped to stdin or renamed to a
 non-RAW extension opens as the small TIFF thumbnail at the start of the file.
 Only the first image/frame is loaded. Images are limited to approximately 64
 megapixels. The GUI preview is limited to 4096 pixels per side; edits and saves use full image resolution.
-Encoded files and stdin are limited to 512 MiB. SVG/SVGZ input and the total
+Terminal previews use reduced decoding; a successful JPEG preview is not a
+full-file integrity check. Editing always decodes and validates the full image.
+File paths must refer to regular files; named pipes and devices are rejected.
+Piped image input remains available through stdin. Encoded files and stdin
+are limited to 512 MiB. SVG/SVGZ input and the total
 decoded XML of the document and its referenced or embedded SVGs are limited to
 32 MiB; excessive input is rejected before decoding or saving.
 Export limits per side are 65,535 pixels for JPEG, GIF and TGA, 16,384 for
@@ -402,7 +429,8 @@ encoders.
 SVG files are rendered with the bundled resvg at their own size, enlarged so
 the longer side is at least 1024 pixels and reduced to fit the pixel limit, with
 transparency preserved. Text uses the fonts installed on your Mac. Nested SVG
-`<image>` references resolve against the file's directory; embedded or linked
+`<image>` references resolve against the actual file's directory, including
+when opened through a symlink; embedded or linked
 raster images (PNG, JPEG, GIF, WebP) inside an SVG are skipped to keep the
 binaries small. The browser renders SVG previews directly at thumbnail or
 viewer size. `candy inspect` reports the full editing dimensions. Save edited
@@ -469,7 +497,9 @@ round trip through every export format, PSD/ICO/ICNS/OpenEXR/PBM decoding, SVG
 rasterization, EXIF
 orientation and Korean/English text-region coverage. Synthetic fixtures can be regenerated with
 `swift scripts/make-fixtures.swift crates/candy-macos/tests/fixtures`.
-GitHub Actions runs the checks and produces a zipped local app bundle on macOS.
+GitHub Actions runs the checks and builds a debug app bundle on macOS. It does
+not upload an app archive; the signed, notarized ZIP is produced by the release
+procedure in `docs/releasing.md`.
 
 The application icon is committed as `macos/Resources/AppIcon.icns`. Its sources
 are `scripts/icon/app-icon.svg` and the simplified 16-point
