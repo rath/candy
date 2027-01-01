@@ -192,7 +192,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "candy"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -210,7 +210,7 @@ dependencies = [
 
 [[package]]
 name = "candy-core"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "anyhow",
  "flate2",
@@ -224,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "candy-ffi"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "anyhow",
  "candy-core",
@@ -235,7 +235,7 @@ dependencies = [
 
 [[package]]
 name = "candy-macos"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "anyhow",
  "candy-core",
