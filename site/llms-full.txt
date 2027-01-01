@@ -7,8 +7,8 @@
 - Japanese URL: https://candy.told.me/ja/
 - Concise LLM index: https://candy.told.me/llms.txt
 - Source code: https://github.com/rath/candy
-- Latest release: v0.5.1 (2026-12-12)
-- Direct download (v0.5.1, Apple Silicon): https://github.com/rath/candy/releases/download/v0.5.1/Candy-0.5.1-macos-arm64.zip
+- Latest release: v0.5.2 (2027-01-01)
+- Direct download (v0.5.2, Apple Silicon): https://github.com/rath/candy/releases/download/v0.5.2/Candy-0.5.2-macos-arm64.zip
 - License: MIT (https://github.com/rath/candy/blob/main/LICENSE)
 - Author: Jang-Ho Hwang (황장호), https://xrath.com
 
@@ -36,7 +36,7 @@ brew update && brew upgrade --cask candy
 
 ### Direct ZIP Download
 
-Download `Candy-0.5.1-macos-arm64.zip` from https://github.com/rath/candy/releases/tag/v0.5.1, unzip it, and drag `Candy.app` into `/Applications`. Public releases are signed with a Developer ID Application certificate and notarized by Apple. The CLI binary is bundled inside the app at `Candy.app/Contents/Helpers/candy` (separate from `Contents/MacOS/Candy` to avoid case-insensitive APFS name collisions).
+Download `Candy-0.5.2-macos-arm64.zip` from https://github.com/rath/candy/releases/tag/v0.5.2, unzip it, and drag `Candy.app` into `/Applications`. Public releases are signed with a Developer ID Application certificate and notarized by Apple. The CLI binary is bundled inside the app at `Candy.app/Contents/Helpers/candy` (separate from `Contents/MacOS/Candy` to avoid case-insensitive APFS name collisions).
 
 ### Building from Source
 
@@ -56,7 +56,7 @@ Candy follows the system appearance (light/dark) and system language (English, K
 1. **Select / Crop (`Cmd+1`)**: Drag a rectangle, move or resize its edges, and extract the selected region into a new tab without altering the original document.
 2. **Mosaic (`Cmd+2`)**: Pixelate a rectangular selection with an adjustable block size to hide names, emails, addresses, or faces.
 3. **Highlight (`Cmd+3`)**: Draw translucent marker strokes with adjustable color, stroke width, and opacity.
-4. **Text mosaic (`Cmd+4`)**: Detects candidate text lines locally using Apple Vision's text-region detector (script-independent; verified for English, Korean, and Japanese) without transcribing text or sending data off-device. Review, move, resize, or delete (`Delete`/`Backspace`) detected boxes, then apply mosaic to the selected box or to all boxes. Canceling or pressing `Escape` clears remaining boxes without touching the image or undo history. Note: mosaic is a visual effect and detection can miss text or flag non-text graphics; always review before sharing.
+4. **Text mosaic (`Cmd+4`)**: Detects candidate text lines locally using Apple Vision's text-region detector (script-independent; verified for English, Korean, and Japanese) without transcribing text or sending data off-device. Review, move, resize, or delete (`Delete`/`Backspace`) detected boxes, then apply mosaic to the selected box or to all boxes. Canceling or pressing `Escape` clears remaining boxes without touching the image or undo history. New text boxes require a drag; clicking alone does not create one. Overlapping boxes apply in order to already processed pixels so later boxes do not restore the original detail. Note: mosaic is a visual effect and detection can miss text or flag non-text graphics; always review before sharing.
 5. **Resize and Rotate (`Cmd+5`)**: Resize with aspect ratio locked or exact pixel dimensions, or rotate 90° clockwise / counterclockwise.
 6. **Flatten alpha (`Cmd+6`)**: Composite transparent regions onto a chosen solid background color before exporting to formats without alpha (such as JPEG).
 7. **Eyedropper (`Cmd+7`)**: Displays an 11×11 magnified pixel loupe beside the pointer reading full-resolution, straight-alpha 8-bit sRGB values (`#rrggbb` / `r, g, b`, plus alpha when translucent). Click to pin a pixel, nudge by 1 px with arrow keys or 10 px with `Shift`+arrow keys, click hex or RGB above the canvas to copy, or press `Cmd+C` to copy hex.
@@ -67,7 +67,7 @@ Candy follows the system appearance (light/dark) and system language (English, K
 - `Cmd+S` / `Shift+Cmd+S`: Save / Save As
 - `Cmd+Z` / `Shift+Cmd+Z`: Undo / Redo
 - `Cmd+W` / `Cmd+Q`: Close document / Quit
-- `Cmd+0` / `Cmd+9`: Actual size (1 image pixel = 1 display backing pixel) / Zoom to fit (manual zoom 1%–1600%)
+- `Cmd+0` / `Cmd+9`: Actual size (1 image pixel = 1 display backing pixel) / Zoom to fit (manual zoom up to 1600%; minimum is 1% or one screen point along the longer side, whichever is smaller)
 - `Cmd+1` – `Cmd+7`: Select, Mosaic, Highlight, Text mosaic, Resize, Flatten alpha, Eyedropper
 - `Cmd+C`: Copy eyedropper color as hex
 - Arrow keys / `Shift`+Arrow keys: Move pinned eyedropper 1 px / 10 px
@@ -78,8 +78,9 @@ Candy follows the system appearance (light/dark) and system language (English, K
 
 ## Original File Protection & Privacy
 
-- **GUI save safety**: First Save always prompts for a new destination and refuses to overwrite the original input path, including symlink and hardlink aliases. Subsequent saves update the newly created copy. Saves encode to a temporary file before atomic replacement. Closing unsaved documents prompts to save or discard.
-- **CLI save safety**: Editing commands write to `-o <path>`. `--force` permits replacing a separate output. Only an explicit `-i` / `--in-place` replaces the input, preserving permissions and following symlinks to their targets. Candy requires Image I/O to report exactly one image or frame and the resolved target extension to support saving in the original format. Use `-o` to convert formats or edit only the first frame of an animation. Re-encoding drops source metadata and recompresses lossy formats.
+- **GUI save safety**: First Save always prompts for a new destination and refuses to overwrite the original input path, including symlink and hardlink aliases. Subsequent saves update the newly created copy. Saves encode to a temporary file before atomic replacement. If another application changes or removes the last saved output, saving reports a conflict and keeps the document edited; Save As can choose another path. The destination chosen for Save As is checked again after encoding. Closing unsaved documents prompts to save or discard. Initial image loads can be cancelled by closing the window or quitting; late results cannot reopen a closed window, and CLI transfer files are removed.
+- **CLI save safety**: Editing commands write to `-o <path>`. `--force` permits replacing a separate output. Only an explicit `-i` / `--in-place` replaces the input, preserving permissions and following symlinks to their targets. Candy requires Image I/O to report exactly one image or frame and the resolved target extension to support saving in the original format. Use `-o` to convert formats or edit only the first frame of an animation. Before an in-place replacement, Candy verifies that the input has not changed since it was read. Incomplete or damaged pixel data is rejected before editing. Re-encoding drops source metadata and recompresses lossy formats.
+- **Save coordination**: In-place edits and GUI saves check file identity, size, modification and change timestamps before replacement. An advisory directory lock serializes the final check and rename among Candy writers. Other applications can ignore that lock, so a concurrent write in the final check/rename interval cannot be fully excluded.
 - **Privacy**: All decoding, editing, Apple Vision text-region detection, and encoding run 100% locally on the Mac. No network requests, telemetry, accounts, cloud storage, or remote AI APIs exist in the app or CLI.
 
 ## Terminal Workflow & CLI Reference
@@ -97,6 +98,8 @@ candy inspect photo.heic               # Print format, dimensions, EXIF, color p
 candy inspect --json photo.heic        # Machine-readable JSON inspection output
 candy edit photo.png                   # Launch detached Candy.app editor and return shell immediately
 ```
+
+File previews decode only the pixels needed for their terminal size. Stdin retains full-resolution pixels for a possible GUI handoff. A successful reduced JPEG preview is not a full-file integrity check; editing always uses the full decode and validation path.
 
 ### Terminal Directory Browser (`candy browse`)
 
@@ -126,11 +129,11 @@ candy browse recording.m4a
 
 - Ensure both `ffmpeg` and `ffprobe` are on PATH. Source builds can use `--no-default-features` for an image-only CLI without the audio dependency. FFmpeg is not bundled or linked into Candy.
 - A directory opens silently, with still video previews and an Audio label for audio-only files. Enter starts playback; passing a video or audio file directly starts immediately.
-- Video preserves its original pixel dimensions after rotation, targets 12 fps, and fits the terminal while preserving display aspect ratio. Only directory thumbnails are reduced (at most 854 × 480). Slow display drops old frames instead of queuing them.
+- Video reads the actual dimensions of decoded frames, including fractional rotation metadata, preserves its original resolution, targets 12 fps, and fits the terminal while preserving display aspect ratio. Only directory thumbnails are reduced (at most 854 × 480). Slow display drops old frames instead of queuing them.
 - Sound uses the Mac's default audio device and drives the playback clock. Playback stays inside Ghostty or kitty, including tmux with `allow-passthrough`. A supported terminal is required even for audio-only files. Over SSH, sound plays on the Mac running Candy.
 - Space pauses, resumes or replays a finished file. Left/Right or `h`/`l` seek 5 seconds. Home/`g` returns to the beginning and preserves pause. Up/Down or `k`/`j` selects the previous/next file. Esc/Enter stops playback and returns to browsing. `q`/Ctrl-C stops and quits.
 - Press `m` to toggle mute. The setting survives file changes, retries and returns to the list or grid. Each new browser session starts with sound enabled. Press `r` to reopen the file and restart playback, even after a stall.
-- Resizing preserves pause and position. Leaving playback stops decoders and cleans up temporary files. If FFmpeg is missing, Candy shows installation instructions.
+- Resizing preserves pause and position. After the initial or seek frame, paused playback waits for events instead of repeatedly redrawing. Leaving playback stops decoders and cleans up temporary files. SIGTERM and SIGHUP use the same cleanup path and restore the terminal. If FFmpeg is missing, Candy shows installation instructions.
 - Format support follows the installed FFmpeg build. No network streams, playlists, subtitles, remote audio forwarding, or HDR tone mapping. The native Mac app remains an image editor.
 
 ### CLI Image Editing Commands
@@ -152,13 +155,14 @@ candy flatten logo.png --background '#ffffff' -o flat.jpg
 
 - `--quality <1-100>`: Supported for JPEG (default 92), lossy WebP (default 80), HEIC (default 85), AVIF (default 85), and JPEG 2000 (default 85).
 - `--webp-mode <lossless|lossy>`: WebP defaults to lossless.
+- `mosaic --text` exits with status 1 when no text regions are detected. It neither rewrites the input nor creates an output file.
 
 ## Supported Formats & Limits
 
 - **Open**: Anything macOS Image I/O decodes on the user's Mac — PNG, JPEG, WebP, HEIC/HEIF, AVIF, GIF, TIFF, BMP, JPEG 2000, PSD, TGA, ICO, ICNS, OpenEXR, Radiance HDR, PBM, full-resolution camera RAW and DNG (recognized by extension), and JPEG XL on macOS 26+ — plus SVG and SVGZ rasterized with bundled `resvg` (longer side at least 1024 px, system fonts loaded for text, embedded raster images inside SVGs skipped).
 - **Save**: PNG, JPEG, HEIC, WebP (lossless or lossy; encoder bundled), AVIF (requires macOS Image I/O AVIF encoder, verified on macOS 26), TIFF (LZW), GIF (256 colors), BMP, JPEG 2000, TGA.
-- **Color & metadata**: Edited as 8-bit sRGB RGBA. EXIF orientation is applied on load; source metadata, HDR data, and wide-gamut color profiles are not retained on export. JPEG flattens alpha onto white.
-- **Input and preview limits**: Candy edits up to about 64 megapixels. Encoded files and stdin are limited to 512 MiB. SVG/SVGZ has a 32 MiB decoded XML budget including nested SVGs. The app displays a preview up to 4096 px per side. Edits and exports use the full resolution of the first image or frame. Video and audio playback is separate.
+- **Color & metadata**: Edited as 8-bit sRGB RGBA. EXIF orientation is applied on load; source metadata, HDR data, and wide-gamut color profiles are not retained on export. JPEG flattens alpha onto white. TIFF LZW exports store unassociated alpha and an sRGB ICC profile to preserve all RGBA channels, including low-opacity and fully transparent colors.
+- **Input and preview limits**: Candy edits up to about 64 megapixels. File paths, including nested SVG references, must resolve to regular files; named pipes and devices are rejected without waiting for a writer. Pipes remain supported through stdin. Encoded files and stdin are limited to 512 MiB. SVG/SVGZ has a 32 MiB decoded XML budget including nested SVGs. Relative SVG references resolve from the actual file's directory, including through symlinks; original filename hints are retained for camera RAW. SVG input recognizes namespace prefixes and long leading comments, and gzip-compressed SVGZ also works without an extension. The app displays a preview up to 4096 px per side. Edits and exports use the full resolution of the first image or frame. Video and audio playback is separate.
 - **Export limits**: Allow up to 16,383 px per side for lossy WebP, 16,384 for lossless WebP and 65,535 for JPEG, GIF or TGA. The overall pixel limit still applies.
 
 ## Architecture
@@ -178,7 +182,7 @@ Candy is a free, MIT-licensed native macOS image editor and CLI built with Swift
 No. Every edit, format conversion, and Apple Vision text-region detection runs locally on your Mac with no cloud service, account, telemetry, or network request. Because mosaic is a visual effect and text detection can occasionally miss text, always review detected boxes before sharing sensitive images.
 
 ### Will Candy overwrite my original image?
-The app asks you to save a copy and protects the original, including symbolic and hard links. Later saves update that copy. In the CLI, use `-o` to save a copy. Only `--in-place` can replace the original, and only if the file contains a single image or frame and its extension supports saving in the original format.
+The app asks you to save a copy and protects the original, including symbolic and hard links. Later saves update that copy and report a conflict if it changed externally, leaving the document edited. In the CLI, use `-o` to save a copy. Only `--in-place` can replace the original, and only if the file contains a single image or frame and its extension supports saving in the original format.
 
 ### Which Macs and macOS versions are supported?
 Public releases require Apple Silicon and macOS 14 (Sonoma) or later, and are signed with a Developer ID and notarized by Apple. The interface follows macOS in English, Korean, and Japanese. Windows, Linux, and iOS are not supported; Intel Macs can build from source with Rust and Xcode.
@@ -191,6 +195,7 @@ Candy opens everything macOS Image I/O decodes (including PNG, JPEG, WebP, HEIC,
 
 ## Release History
 
+- **0.5.2** (2027-01-01): Added external-file-change checks and incomplete-image validation before editing and saving. Fixed overlapping mosaic boxes, no-op text mosaic writes, TIFF low-alpha colors, SVG aliases and stdin detection. Improved pending-load cancellation, small zoom levels, undo caching, fractional video rotation, paused playback and signal cleanup.
 - **0.5.1** (2026-12-12): Fixed bright fringes when resizing transparent images, accidental transparency in GIF exports and lost text boxes after failed edits. The CLI rejects in-place edits that would discard frames or change formats. Terminal playback keeps mute across files, and `r` reopens stalled files.
 - **0.5.0** (2026-12-01): Video and audio playback included in the standard CLI with separate FFmpeg installation; direct-file autoplay, original-resolution video at 12 fps, pause, seek and mute. Added browser keyboard help, clear loading/error states, consistent thumbnails and narrow-window navigation.
 - **0.4.0** (2026-11-23): Added `candy browse` terminal directory browser (list preview, thumbnail grid, subfolder navigation, `e` to edit in Candy.app). Camera RAW files now open at full resolution.

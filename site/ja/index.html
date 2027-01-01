@@ -77,7 +77,7 @@
           "description": "Mac用の無料ネイティブ画像エディタとCLI。蛍光ペン、モザイク、テキストモザイク、切り取り、スポイト、ターミナル画像閲覧までローカルで完結し、元の画像はそのまま残ります。",
           "inLanguage": "ja",
           "datePublished": "2026-10-13",
-          "dateModified": "2026-12-12",
+          "dateModified": "2027-01-01",
           "isPartOf": {
             "@id": "https://candy.told.me/#website"
           },
@@ -120,11 +120,11 @@
           "operatingSystem": "macOS 14.0 or later",
           "processorRequirements": "Apple Silicon (arm64)",
           "softwareRequirements": "macOS 14(Sonoma)以降、Apple Silicon搭載Mac",
-          "softwareVersion": "0.5.1",
+          "softwareVersion": "0.5.2",
           "datePublished": "2026-10-11",
-          "dateModified": "2026-12-12",
-          "releaseNotes": "https://github.com/rath/candy/releases/tag/v0.5.1",
-          "downloadUrl": "https://github.com/rath/candy/releases/download/v0.5.1/Candy-0.5.1-macos-arm64.zip",
+          "dateModified": "2027-01-01",
+          "releaseNotes": "https://github.com/rath/candy/releases/tag/v0.5.2",
+          "downloadUrl": "https://github.com/rath/candy/releases/download/v0.5.2/Candy-0.5.2-macos-arm64.zip",
           "installUrl": "https://candy.told.me/ja/#get",
           "sameAs": [
             "https://github.com/rath/candy"
@@ -335,13 +335,13 @@
             出航時刻に蛍光ペンを、予約番号にはモザイクを。Mac用の無料画像エディタCandyは、編集した画像をコピーとして保存します。
           </p>
           <div class="actions">
-            <a class="button" href="https://github.com/rath/candy/releases/download/v0.5.1/Candy-0.5.1-macos-arm64.zip"
+            <a class="button" href="https://github.com/rath/candy/releases/download/v0.5.2/Candy-0.5.2-macos-arm64.zip"
               >Mac版をダウンロード</a
             ><a class="text-link" href="#get">Homebrew<span>でインストール</span></a>
           </div>
           <p class="requirement">
             <span>macOS 14以降 · Apple Silicon</span>
-            <a href="https://github.com/rath/candy/releases/tag/v0.5.1">0.5.1の更新内容</a>
+            <a href="https://github.com/rath/candy/releases/tag/v0.5.2">0.5.2の更新内容</a>
           </p>
         </div>
         <figure class="hero-visual">
@@ -532,7 +532,7 @@
             </p>
             <a
               class="text-link"
-              href="https://github.com/rath/candy/releases/download/v0.5.1/Candy-0.5.1-macos-arm64.zip"
+              href="https://github.com/rath/candy/releases/download/v0.5.2/Candy-0.5.2-macos-arm64.zip"
               >Mac版Candyをダウンロード</a
             >
           </div>
@@ -593,6 +593,11 @@
           </div>
           <ol class="changelog">
             <li>
+              <a class="version" href="https://github.com/rath/candy/releases/tag/v0.5.2">0.5.2</a>
+              <time datetime="2027-01-01">2027年1月1日</time>
+              <p>保存時に外部で変更されたファイルを検出し、重なったモザイクの枠で元の細部が戻る問題を修正しました。不完全な画像の検出、TIFFの半透明ピクセルの色の保持、キャンバス操作、ターミナル再生も改善しました。</p>
+            </li>
+            <li>
               <a class="version" href="https://github.com/rath/candy/releases/tag/v0.5.1">0.5.1</a>
               <time datetime="2026-12-12">2026年12月12日</time>
               <p>透明な画像のサイズを変更したときに縁が明るくなる問題を修正し、編集に失敗しても検出したテキストの枠が残るようにしました。<code>candy browse</code>ではファイルを切り替えても消音が続き、再生が止まったときは<kbd>r</kbd>でファイルを開き直せます。</p>
@@ -602,15 +607,15 @@
               <time datetime="2026-12-01">2026年12月1日</time>
               <p>FFmpegをインストールすると、<code>candy browse</code>でtmux内でも動画や音声を再生できます。ファイルの直接指定ですぐに再生でき、ショートカットのヘルプ、読み込みとエラーの案内、狭いウインドウでの操作やサムネールの読み込みも改善しました。</p>
             </li>
-            <li>
-              <a class="version" href="https://github.com/rath/candy/releases/tag/v0.4.0">0.4.0</a>
-              <time datetime="2026-11-23">2026年11月23日</time>
-              <p><code>candy browse</code>を追加。ターミナルでフォルダの画像を、リスト横のプレビューやサムネールのグリッドで見て回り、サブフォルダにも移動できます。<code>e</code>で選んだ画像をアプリで編集。カメラRAWファイルは元の解像度で開くようになりました。</p>
-            </li>
           </ol>
           <details>
             <summary>以前のバージョン</summary>
             <ol class="changelog">
+              <li>
+                <a class="version" href="https://github.com/rath/candy/releases/tag/v0.4.0">0.4.0</a>
+                <time datetime="2026-11-23">2026年11月23日</time>
+                <p><code>candy browse</code>を追加。ターミナルでフォルダの画像を、リスト横のプレビューやサムネールのグリッドで見て回り、サブフォルダにも移動できます。<code>e</code>で選んだ画像をアプリで編集。カメラRAWファイルは元の解像度で開くようになりました。</p>
+              </li>
               <li>
                 <a class="version" href="https://github.com/rath/candy/releases/tag/v0.3.5">0.3.5</a>
                 <time datetime="2026-11-15">2026年11月15日</time>
